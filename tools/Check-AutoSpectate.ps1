@@ -1,0 +1,159 @@
+# Read-only. Works from a PowerShell prompt without a mod manager or a running game.
+# Paste the whole block into Windows PowerShell 5.1 or newer. For a different
+# Steam library, edit the path below or pass the citadel folder as the first argument.
+& {
+    param([string]$root = 'C:\Program Files (x86)\Steam\steamapps\common\Deadlock\game\citadel')
+    $ErrorActionPreference = 'Stop'
+    $slot = 'pak92_dir.vpk'
+    $known = @{
+        '0d523fc9fc64410718927fb34d2bfa86a4b04ff1206b01d13c35137bcfa1d6df' = 'Sandbox Check v3'
+        '28639642c2e8ce95c16b08c16bdfe99a523130b3edb3bc43df18fabe4935d23a' = 'Standard v3'
+        'af11651da9f2518e05393ae1fb3babc032c39804bc351c34f71f513d2d4a90c4' = 'Sandbox Check v2'
+        '47344793f51357f33f71b526ba2d82297077b60c8cc6932e49a9776387682bc5' = 'Standard v2'
+        '4e0bad8b89f5f3a980c8c101b11c3ec41b9880484788577ab79a6188aea2f37d' = 'Older standard v2'
+        '24908598e48371d48f93feeac8b9b2ebfb63270790ad5199d7d23d753e3cdfd9' = 'Original standard'
+    }
+    $watch = [ordered]@{
+        'panorama/layout/citadel_hud_top_bar.vxml_c' = 'Top bar'
+        'panorama/scripts/auto_spectate.vjs_c' = 'Original script'
+        'panorama/layout/base_hud.vxml_c' = 'Base HUD'
+        'panorama/scripts/auto_spectate_root.vjs_c' = 'Root script'
+        'panorama/layout/hud.vxml_c' = 'HUD'
+        'panorama/layout/hud_spectate_bar.vxml_c' = 'Spectator bar'
+        'panorama/layout/citadel_hud_top_bar_player.vxml_c' = 'Portrait'
+        'panorama/layout/citadel_hud_top_bar_team.vxml_c' = 'Team'
+        'panorama/styles/citadel_hud_top_bar.vcss_c' = 'Top bar CSS'
+    }
+
+    # Only read the directory index. VPKs group names by extension and then folder.
+    function Read-SpectateIndex($file) {
+        $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite')
+        try {
+            $reader = [IO.BinaryReader]::new($stream)
+            if ($reader.ReadUInt32() -ne 0x55AA1234) { throw 'Invalid VPK header' }
+            $version = $reader.ReadUInt32()
+            $size = $reader.ReadUInt32()
+            if ($version -eq 2) { $stream.Position = 28 }
+            elseif ($version -ne 1) { throw 'Unknown VPK version' }
+            if ($size -lt 1 -or $size -gt 64MB -or $size -gt $stream.Length - $stream.Position) {
+                throw 'Invalid or oversized VPK index'
+            }
+            $data = $reader.ReadBytes($size)
+        } finally { $stream.Dispose() }
+
+        # ASCII maps every byte to one character, preserving offsets even for non-ASCII names.
+        $tree = [Text.Encoding]::ASCII.GetString($data)
+        $pos = 0
+        function Read-Name([ref]$offset) {
+            $start = $offset.Value
+            $end = $tree.IndexOf([char]0, $start)
+            if ($end -lt 0) { throw 'Incomplete name' }
+            $offset.Value = $end + 1
+            $tree.Substring($start, $end - $start)
+        }
+        while ($ext = Read-Name ([ref]$pos)) {
+            while ($dir = Read-Name ([ref]$pos)) {
+                $dir = $dir.Replace('\','/')
+                while ($name = Read-Name ([ref]$pos)) {
+                    if (($pos + 18) -gt $size -or [BitConverter]::ToUInt16($data, $pos + 16) -ne 65535) {
+                        throw 'Invalid entry'
+                    }
+                    $pos += 18 + [BitConverter]::ToUInt16($data, $pos + 4)
+                    $path = "$dir/$name.$ext"
+                    if ($watch.Contains($path)) { $watch[$path] }
+                }
+            }
+        }
+        if ($pos -ne $size) { throw 'Unexpected end of index' }
+    }
+
+    if (!(Test-Path -LiteralPath $root -PathType Container)) { 'Game folder missing. Check the citadel path.'; return }
+    $config = Join-Path $root 'gameinfo.gi'
+    if (!(Test-Path -LiteralPath $config)) { 'Missing gameinfo.gi. Check the game folder.'; return }
+    $text = (Get-Content -LiteralPath $config -Raw) -replace '(?m)//.*$',''
+    $block = [regex]::Match($text, '(?is)"?SearchPaths"?\s*\{([^}]*)\}').Groups[1].Value
+    $paths = @([regex]::Matches($block, '(?im)^\s*"?Game"?\s+"?citadel(?:[/\\](custom|addons))?"?(?=\s|$)') |
+        ForEach-Object { if ($_.Groups[1].Value) { $_.Groups[1].Value.ToLowerInvariant() } else { 'stock' } })
+    "Game search order = $($paths -join ' > ')"
+    $count = 0
+    $failed = 0
+    $owners = @{}
+    $copies = @()
+    $slotSeen = $false
+    $verifiedRoots = @()
+    $unknown = @()
+    $loose = @{}
+    $scripts = @()
+    $stock = [array]::IndexOf($paths, 'stock')
+    if ($stock -lt 0) { 'Could not find the stock citadel path. Check gameinfo.gi.'; return }
+    foreach ($folder in 'custom','addons') {
+        $where = Join-Path $root $folder
+        if (!(Test-Path -LiteralPath $where -PathType Container)) { "$folder folder absent"; continue }
+        $priority = [array]::IndexOf($paths, $folder)
+        $enabled = $priority -ge 0 -and $priority -lt $stock
+        if (!$enabled) { "Skipping $folder for priority comparisons. No Game entry before stock." }
+        foreach ($path in $watch.Keys) {
+            if ($enabled -and (Test-Path -LiteralPath (Join-Path $where $path) -PathType Leaf)) {
+                "LOOSE file in $folder = $path"
+                $loose[$watch[$path]] = $true
+            }
+        }
+        foreach ($file in Get-ChildItem -LiteralPath $where -File -Force | Sort-Object Name) {
+            $id = "$folder/$($file.Name)"
+            if ($file.Name -notmatch '^pak(0[1-9]|[1-9][0-9])_dir\.vpk$') {
+                if ($file.Name -match '^pak92|auto[-_]spectate') {
+                    "Unexpected filename = $id"
+                }
+                continue
+            }
+            $number = [int]$Matches[1]
+            $count++
+            if ($file.Name -eq $slot) { $slotSeen = $true }
+            try {
+                $found = @(Read-SpectateIndex $file)
+                if ($file.Name -eq $slot -or $found -contains 'Original script' -or $found -contains 'Root script') {
+                    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
+                    $variant = $known[$hash]
+                    if (!$variant) {
+                        $variant = 'Unknown build'
+                        if ($enabled) { $unknown += $id }
+                    } elseif ($variant -like '* v3' -and $enabled) {
+                        $verifiedRoots += $id
+                    }
+                    "$id = $variant ($($file.Length) bytes, SHA256 $($hash.Substring(0,12)))"
+                    if (!$enabled) { "Outside active mod paths before stock = $id" }
+                    if ($enabled -and $variant -like 'Sandbox Check*') { $copies += $id }
+                }
+                if (!$enabled) { continue }
+                if ($found -contains 'Original script' -or $found -contains 'Root script') { $scripts += $id }
+                foreach ($part in $found) {
+                    if (!$owners.ContainsKey($part)) { $owners[$part] = @() }
+                    $owners[$part] += [pscustomobject]@{ Id=$id; Rank=$priority*100+$number }
+                }
+            } catch {
+                if ($enabled) { $failed++ }
+                "Unreadable index or file = $id"
+            }
+        }
+    }
+    "Checked $count numbered VPKs. Unreadable before stock $failed."
+    if (!$slotSeen) { "No $slot directly in custom or addons." }
+    if (!$copies.Count) { 'No verified Sandbox Check in the numbered VPKs before stock.' }
+    if ($scripts.Count -gt 1) { "Multiple Auto Spectate packages = $($scripts -join ', ')" }
+    foreach ($key in $watch.Values) {
+        if (!$owners.ContainsKey($key)) { continue }
+        $ordered = @($owners[$key] | Sort-Object Rank)
+        $label = if ($ordered.Count -gt 1 -or $loose[$key]) { 'OVERLAP' } else { 'Found' }
+        "$label [$key] = $($ordered.Id -join ', ')"
+    }
+    $baseMods = @($owners['Base HUD'] | Where-Object { $_ -and $_.Id -notin $verifiedRoots })
+    if ($unknown.Count) { "HOLD. Identify before replacing = $($unknown -join ', ')" }
+    if ($baseMods.Count -or $loose['Base HUD']) {
+        'HOLD v3. Another file provides the base HUD.'
+    } elseif ($failed -or $scripts.Count -gt 1 -or $loose['Root script'] -or $loose['Original script']) {
+        'HOLD. Resolve unreadable files or extra scripts first.'
+    } elseif (!$unknown.Count -and $copies.Count -eq 1) {
+        'One verified Sandbox Check. No other base HUD provider found in the checked paths.'
+    }
+    'File inspection only. No changes made.'
+} @args

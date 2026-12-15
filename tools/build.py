@@ -17,9 +17,9 @@ SANDBOX = ROOT / "auto-spectate-sandbox-check.vpk"
 CLI = (os.environ.get("MODLOCK") or shutil.which("modlock", path=str(ROOT / ".tools"))
        or shutil.which("modlock"))
 REV = "f01138fa6ce761352d3e3cc76661d6b9731602ad"
-LAYOUT = "panorama/layout/citadel_hud_top_bar"
-LAYOUT_SHA256 = "427282d271eb6d239de13794d9f3ffd2d554de879bb3112f07eaf1622f00eff4"
-SCRIPT = "panorama/scripts/auto_spectate"
+LAYOUT = "panorama/layout/base_hud"
+LAYOUT_SHA256 = "fce5bd0401c7de0200093bfaa54d8e473829647e3b4cde065524e5b06318b875"
+SCRIPT = "panorama/scripts/auto_spectate_root"
 
 
 def run(*args):
@@ -40,30 +40,33 @@ def patch():
         with urllib.request.urlopen(url, timeout=40) as response:
             data = response.read()
     if hashlib.sha256(data).hexdigest() != LAYOUT_SHA256:
-        raise ValueError("Unexpected top bar layout. Check the client revision and cached file.")
+        raise ValueError("Unexpected base HUD layout. Check the client revision and cached file.")
     if not cached.exists():
         cached.parent.mkdir(parents=True, exist_ok=True)
         cached.write_bytes(data)
     layout = data.decode("utf-8")
     if layout.count("</styles>") != 1:
-        raise ValueError("Cannot locate the end of the top bar styles")
+        raise ValueError("Cannot locate the end of the base HUD styles")
     scripts = f'<scripts><include src="s2r://{SCRIPT}.vjs" /></scripts>'
     return layout.replace("</styles>", "</styles>\n" + scripts)
 
 
 def add_indicator(layout):
-    if layout.count("</CitadelHudTopBar>") != 1:
-        raise ValueError("Cannot locate the top bar for the Sandbox Check panel")
+    # Keep the status panel outside the game-owned HUD. The game recreates
+    # the top bar during map transitions and UI mods can replace its layout.
+    anchor = '<CitadelHud id="Hud" hittest="false" />'
+    if layout.count(anchor) != 1:
+        raise ValueError("Cannot locate the HUD for the Sandbox Check panel")
     indicator = """
         <Panel id="ASCheck" hittest="false" hittestchildren="false"
             style="horizontal-align: center; vertical-align: top; margin-top: 172px; width: 478px; height: 66px; background-color: #131D24F5; border: 1px solid #566969; border-radius: 6px; z-index: 300;">
-            <Label id="ASCheckTitle" hittest="false" text="AUTO SPECTATE   /   LAYOUT ONLY"
-                style="horizontal-align: center; margin-top: 8px; font-size: 17px; font-weight: bold; color: #FFCB7C;" />
+            <Label id="ASCheckTitle" hittest="false" text="AUTO SPECTATE   /   V3   /   LAYOUT ONLY"
+                style="horizontal-align: center; margin-top: 8px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 17px; font-weight: bold; color: #FFCB7C;" />
             <Label id="ASCheckDetail" hittest="false" text="Waiting for the script to update this panel"
                 style="horizontal-align: center; margin-top: 34px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 16px; color: #EDF3F3;" />
         </Panel>
     """
-    return layout.replace("</CitadelHudTopBar>", indicator + "</CitadelHudTopBar>")
+    return layout.replace(anchor, anchor + indicator)
 
 
 def structure(element):
@@ -80,11 +83,13 @@ def verify(archive, layout, code):
     if sorted(entries) != [LAYOUT + ".vxml_c", SCRIPT + ".vjs_c"]:
         raise ValueError(f"Unexpected package contents: {entries}")
     compiled = ET.fromstring(decompile(LAYOUT + ".vxml_c"))
-    indicator = compiled.find("./CitadelHudTopBar/Panel[@id='ASCheck']")
+    if compiled.find("./Panel[@class='WindowRoot']/CitadelHud[@id='Hud']") is None:
+        raise ValueError("The stock CitadelHud must remain inside WindowRoot")
+    indicator = compiled.find("./Panel/Panel[@id='ASCheck']")
     if (indicator is not None) != (archive.name == SANDBOX.name):
         raise ValueError(f"Unexpected status panel configuration in {archive.name}")
     if structure(compiled) != structure(ET.fromstring(layout)):
-        raise ValueError("Compiled top bar does not match the patched layout")
+        raise ValueError("Compiled base HUD does not match the patched layout")
     if decompile(SCRIPT + ".vjs_c").rstrip(b"\n") != code.rstrip(b"\n"):
         raise ValueError("Auto Spectate JavaScript changed during compilation")
 
