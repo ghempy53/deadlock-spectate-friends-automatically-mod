@@ -1,4 +1,4 @@
-"""Add Auto Spectate to the stock top bar and verify the standalone VPK."""
+"""Compile and verify the standard and Sandbox Check versions of Auto Spectate."""
 
 import hashlib
 import os
@@ -12,7 +12,8 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 SOURCE = ROOT / "src" / "auto_spectate.js"
-DEST = ROOT / "auto-spectate.vpk"
+STANDARD = ROOT / "auto-spectate.vpk"
+SANDBOX = ROOT / "auto-spectate-sandbox-check.vpk"
 CLI = (os.environ.get("MODLOCK") or shutil.which("modlock", path=str(ROOT / ".tools"))
        or shutil.which("modlock"))
 REV = "f01138fa6ce761352d3e3cc76661d6b9731602ad"
@@ -50,6 +51,21 @@ def patch():
     return layout.replace("</styles>", "</styles>\n" + scripts)
 
 
+def add_indicator(layout):
+    if layout.count("</CitadelHudTopBar>") != 1:
+        raise ValueError("Cannot locate the top bar for the Sandbox Check panel")
+    indicator = """
+        <Panel id="ASCheck" hittest="false" hittestchildren="false"
+            style="horizontal-align: center; vertical-align: top; margin-top: 172px; width: 478px; height: 66px; background-color: #131D24F5; border: 1px solid #566969; border-radius: 6px; z-index: 300;">
+            <Label id="ASCheckTitle" hittest="false" text="AUTO SPECTATE   /   LAYOUT ONLY"
+                style="horizontal-align: center; margin-top: 8px; font-size: 17px; font-weight: bold; color: #FFCB7C;" />
+            <Label id="ASCheckDetail" hittest="false" text="Waiting for the script to update this panel"
+                style="horizontal-align: center; margin-top: 34px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 16px; color: #EDF3F3;" />
+        </Panel>
+    """
+    return layout.replace("</CitadelHudTopBar>", indicator + "</CitadelHudTopBar>")
+
+
 def structure(element):
     return element.tag, element.attrib, [structure(child) for child in element]
 
@@ -64,6 +80,9 @@ def verify(archive, layout, code):
     if sorted(entries) != [LAYOUT + ".vxml_c", SCRIPT + ".vjs_c"]:
         raise ValueError(f"Unexpected package contents: {entries}")
     compiled = ET.fromstring(decompile(LAYOUT + ".vxml_c"))
+    indicator = compiled.find("./CitadelHudTopBar/Panel[@id='ASCheck']")
+    if (indicator is not None) != (archive.name == SANDBOX.name):
+        raise ValueError(f"Unexpected status panel configuration in {archive.name}")
     if structure(compiled) != structure(ET.fromstring(layout)):
         raise ValueError("Compiled top bar does not match the patched layout")
     if decompile(SCRIPT + ".vjs_c").rstrip(b"\n") != code.rstrip(b"\n"):
@@ -75,18 +94,25 @@ def main():
         raise ValueError("Use Modlock v0.1.150 to reproduce this build")
     subprocess.run(["node", "--check", SOURCE], check=True)
     code = SOURCE.read_bytes()
-    layout = patch()
+    standard = patch()
+    layouts = {STANDARD: standard, SANDBOX: add_indicator(standard)}
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         stage = Path(tmp) / "auto_spectate"
-        for path, data in [(LAYOUT + ".xml", layout.encode()), (SCRIPT + ".js", code)]:
-            target = stage / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-        archive = Path(tmp) / DEST.name
-        run("panorama", "compile", "-o", archive, stage)
-        verify(archive, layout, code)
-        archive.replace(DEST)
-        print(hashlib.sha256(DEST.read_bytes()).hexdigest(), DEST.name)
+        script = stage / (SCRIPT + ".js")
+        xml = stage / (LAYOUT + ".xml")
+        script.parent.mkdir(parents=True)
+        xml.parent.mkdir(parents=True)
+        script.write_bytes(code)
+        for dest, layout in layouts.items():
+            xml.write_bytes(layout.encode())
+            archive = Path(tmp) / dest.name
+            run("panorama", "compile", "-o", archive, stage)
+            verify(archive, layout, code)
+
+        # Only replace the packaged builds once both have passed verification.
+        for dest in layouts:
+            (Path(tmp) / dest.name).replace(dest)
+            print(hashlib.sha256(dest.read_bytes()).hexdigest(), dest.name)
 
 
 if __name__ == "__main__":

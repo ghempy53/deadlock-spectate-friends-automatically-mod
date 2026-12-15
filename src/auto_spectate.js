@@ -220,6 +220,25 @@
         return bar.IsValid() && bar.__autoSpectate === instance;
     }
 
+    // The XML-only label stays amber if this script never gets to the poll.
+    let lastDisplay = '';
+    const startedAt = Date.now();
+    function showCheck() {
+        const seconds = Math.floor((Date.now() - startedAt) / 1000);
+        const state = hudError ? 'HUD read failed. Retrying.' : lastStatus;
+        const key = seconds + '/' + state;
+        if (lastDisplay === key) return;
+        const box = bar.FindChild('ASCheck');
+        if (!box) return;
+        const title = box.FindChild('ASCheckTitle');
+        const detail = box.FindChild('ASCheckDetail');
+        if (!title || !detail) return;
+        title.text = 'AUTO SPECTATE   /   RUNNING   /   ' + seconds + 's';
+        detail.text = state || 'Reading the top bar';
+        title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
+        lastDisplay = key;
+    }
+
     function tick() {
         if (!active()) return;
         try {
@@ -231,6 +250,7 @@
             hudError = true;
         }
         $.Schedule(session ? 0.15 : 0.3, tick);
+        try { showCheck(); } catch (_) { /* The display cannot stop HUD polling. */ }
     }
 
     $.Schedule(0, tick);
