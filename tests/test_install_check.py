@@ -61,7 +61,7 @@ class InstallCheck(unittest.TestCase):
         (self.custom / "pak77_dir.vpk").write_bytes(vpk(TOP))
         (self.addons / "pak01_dir.vpk").write_bytes(vpk("panorama/styles/citadel_hud_top_bar.vcss_c"))
         out = self.scan()
-        self.assertIn("addons/pak92_dir.vpk = Sandbox Check v3", out)
+        self.assertIn("addons/pak92_dir.vpk = Sandbox Check v4", out)
         self.assertIn("Found [Top bar] = custom/pak77_dir.vpk", out)
         self.assertIn("Found [Top bar CSS]", out)
         self.assertNotIn("OVERLAP", out)
@@ -73,7 +73,7 @@ class InstallCheck(unittest.TestCase):
         (self.addons / "pak04_dir.vpk").write_bytes(vpk(BASE))
         out = self.scan()
         self.assertIn("OVERLAP [Base HUD] = custom/pak99_dir.vpk, addons/pak04_dir.vpk, addons/pak92_dir.vpk", out)
-        self.assertIn("HOLD v3", out)
+        self.assertIn("HOLD. Another file provides the base HUD.", out)
 
     def test_repacked_or_modified_archive_cannot_pass_by_size(self):
         self.target.write_bytes(SANDBOX[:-1] + bytes([SANDBOX[-1] ^ 1]))
@@ -85,7 +85,7 @@ class InstallCheck(unittest.TestCase):
     def test_standard_has_no_badge(self):
         self.target.write_bytes(STANDARD)
         out = self.scan()
-        self.assertIn("Standard v3", out)
+        self.assertIn("Standard v4", out)
         self.assertIn("No verified Sandbox Check", out)
 
     def test_double_extension_and_truncated_index(self):
@@ -121,7 +121,7 @@ class InstallCheck(unittest.TestCase):
         loose.write_bytes(b"")
         out = self.scan()
         self.assertIn("LOOSE file in custom", out)
-        self.assertIn("HOLD v3", out)
+        self.assertIn("HOLD. Another file provides the base HUD.", out)
 
 
 if __name__ == "__main__":

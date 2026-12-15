@@ -351,11 +351,11 @@ test('requires a local player on the team and stops when the HUD is destroyed', 
     assert.equal(g.messages.length, count);
 });
 
-test('waits for spectator mode during the death animation and cancels on respawn', () => {
+test('a spectator marker during the brief wait allows immediate selection', () => {
     const g = match(['Amy']);
     g.cards[0].classes.add('Dead');
     g.hud.classes.add('dead');
-    g.advance(3100);
+    g.advance(400);
     assert.deepEqual(g.commands, []);
     g.hud.classes.add('spec_mode');
     g.advance(400);
@@ -444,7 +444,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v3.',
+        '[Auto Spectate] Loaded. Diagnostics v4.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
@@ -560,7 +560,9 @@ function sandboxCheck(g) {
     const title = new Panel(box, 'ASCheckTitle', 'Label');
     title.style = {};
     const detail = new Panel(box, 'ASCheckDetail', 'Label');
-    return { title, detail };
+    const result = new Panel(box, 'ASCheckResult', 'Label');
+    result.style = {};
+    return { title, detail, result };
 }
 
 test('the non-interactive status panel shows a live timer, HUD state and missing local marker', () => {
@@ -707,4 +709,170 @@ test('the transition out of the Hideout reuses the root without a stale camera s
     assert.match(detail.text, /HUD ready/);
     g.die();
     assert.deepEqual(g.commands, [3]);
+});
+
+test('five-second death with a blank dummy and no spec_mode gets both attempts at every poll offset', () => {
+    for (let offset = 0; offset < 300; offset++) {
+        const g = match([''], ['Zoe']);
+        g.advance(offset);
+        g.confirm = false;
+        g.cards[0].classes.add('Dead');
+        g.hud.classes.add('dead');
+        g.advance(1000);
+        assert.deepEqual(g.commands, [3], 'first second, offset ' + offset);
+        g.advance(3000);
+        assert.deepEqual(g.commands, [3], 'still in death camera, offset ' + offset);
+        g.confirm = true;
+        g.advance(950);
+        assert.deepEqual(g.commands, [3, 3], 'late retry, offset ' + offset);
+        assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
+        g.respawn();
+        g.advance(5000);
+        assert.deepEqual(g.commands, [3, 3]);
+    }
+});
+
+test('respawning before the early request leaves the camera alone', () => {
+    const g = match(['Amy']);
+    g.cards[0].classes.add('Dead');
+    g.advance(450);
+    g.respawn();
+    g.advance(5000);
+    assert.deepEqual(g.commands, []);
+});
+
+test('two short deaths survive absent class search and distinguish a request from confirmation', () => {
+    const g = match(['Dummy'], ['Amy']);
+    const { result } = sandboxCheck(g);
+    g.cards[1].FindChild('PlayerNameNWContainer').FindChildrenWithClassTraverse = undefined;
+    g.cards[2].FindChild('PlayerNameNWContainer').FindChildrenWithClassTraverse = () => null;
+    g.confirm = false;
+    g.cards[0].classes.add('Dead');
+    g.advance(5000);
+    g.respawn();
+    assert.deepEqual(g.commands, [3, 3]);
+    assert.match(result.text, /Last death.+portrait 3.+unconfirmed.+attempt 2\/2/i);
+    assert.equal(result.style.visibility, 'visible');
+    g.confirm = true;
+    g.die();
+    assert.equal(result.text, '');
+    assert.equal(result.style.visibility, 'collapse');
+    g.respawn();
+    g.advance(10000);
+    assert.deepEqual(g.commands, [3, 3, 3]);
+    assert.match(result.text, /Last death.+confirmed portrait 3/i);
+    assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|Dummy|Amy/);
+    g.hud.classes.add('connectedToHideout');
+    g.advance();
+    assert.equal(result.text, '');
+});
+
+test('a stale optional spectate bar cannot block a direct request or leak panel data', () => {
+    const g = match(['Zoe', 'InParty'], ['Amy']);
+    const gameplay = new Panel(g.core, 'gameplay_hud');
+    const container = new Panel(gameplay, 'spectate_container');
+    const spec = new Panel(container, 'spectate_bar', 'CitadelHudSpectateBar', 'spectatingUnit');
+    spec.Children = () => { throw new TypeError('private bar text'); };
+    g.confirm = false;
+    g.die();
+    g.advance(8000);
+    assert.deepEqual(g.commands, [2, 2]);
+    assert.equal(g.messages.filter(m => /spectate bar.*TypeError/.test(m)).length, 1);
+    assert.doesNotMatch(g.messages.join('\n'), /private|HUD read failed/);
+});
+
+test('a failed eligibility check stops requests and survives respawn without exposing the exception', () => {
+    const g = match(['Private Ally']);
+    const { result, detail } = sandboxCheck(g);
+    Object.defineProperty(g.cards[1], 'visible', { get() { throw new TypeError('Private Ally'); } });
+    g.die();
+    g.advance(4000);
+    assert.match(detail.text, /HUD read failed.+living teammates.+TypeError/);
+    g.respawn();
+    assert.match(detail.text, /HUD ready/);
+    assert.match(result.text, /Last death.+living teammates.+TypeError/);
+    assert.equal(g.messages.filter(m => m.includes('HUD read failed')).length, 1);
+    assert.equal(g.messages.filter(m => m.includes('HUD polling recovered')).length, 1);
+    assert.deepEqual(g.commands, []);
+    assert.doesNotMatch(g.messages.join('\n') + result.text, /Private Ally/);
+});
+
+test('unresolved or unreadable names never beat a named teammate or displace a known party', () => {
+    const g = match(['Aaron'], ['Zoe', 'InParty'], ['Unknown', 'InParty']);
+    const label = g.cards[3].FindChildrenWithClassTraverse('PlayerName')[0];
+    Object.defineProperty(label, 'text', { get() { throw new TypeError('private name'); } });
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+    g.cards[2].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 4]);
+    assert.doesNotMatch(g.messages.join('\n'), /private name|HUD read failed/);
+});
+
+test('a populated solo portrait can be selected without a display name, an empty slot cannot', () => {
+    const g = match(['{s:player_name}']);
+    const souls = new Panel(g.cards[1], 'SoulsValue', 'Label');
+    souls.text = '{s:gold}';
+    g.die();
+    assert.deepEqual(g.commands, []);
+    souls.text = '600';
+    g.advance();
+    assert.deepEqual(g.commands, [2]);
+});
+
+test('an ignored request cannot undo a switch between two living watched portraits', () => {
+    const g = match(['Amy'], ['Bob'], ['Zoe', 'InParty']);
+    g.watch(g.cards[1]);
+    g.confirm = false;
+    g.die();
+    g.watch(g.cards[2]);
+    g.confirm = true;
+    g.advance(6000);
+    assert.deepEqual(g.commands, [4]);
+    assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
+    g.cards[2].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [4, 4]);
+});
+
+test('the late retry rechecks party priority when the first choice was never confirmed', () => {
+    const g = match(['Amy'], ['Zoe', 'InParty', 'Dead']);
+    g.confirm = false;
+    g.die();
+    g.cards[2].classes.delete('Dead');
+    g.confirm = true;
+    g.advance(4000);
+    assert.deepEqual(g.commands, [2, 3]);
+    assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
+});
+
+test('missing label ancestry and an unreadable portrait value cannot block another populated card', () => {
+    const g = match([''], ['']);
+    const label = g.cards[1].FindChildrenWithClassTraverse('PlayerName')[0];
+    label.GetParent = () => { throw new Error('private parent'); };
+    const souls = new Panel(g.cards[1], 'SoulsValue', 'Label');
+    Object.defineProperty(souls, 'text', { get() { throw new TypeError('private value'); } });
+    new Panel(g.cards[2], 'SoulsValue', 'Label').text = '600';
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+    assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|private/);
+});
+
+test('a stock nested spectate label is usable only when populated and unambiguous', () => {
+    const g = match(['Amy'], ['Amy'], ['Zoe']);
+    const gameplay = new Panel(g.core, 'gameplay_hud');
+    const container = new Panel(gameplay, 'spectate_container');
+    const spec = new Panel(container, 'spectate_bar', 'CitadelHudSpectateBar', 'spectatingUnit');
+    const target = new Panel(new Panel(spec, '', 'Panel', 'SpectateTopBar'), 'spectate_target');
+    const label = new Panel(target, '', 'Label', 'playerName');
+    label.text = '{s:spectatedPlayerName}';
+    g.confirm = false;
+    g.die();
+    label.text = 'Amy';
+    g.advance();
+    assert.doesNotMatch(g.messages.join('\n'), /Confirmed|Already watching/);
+    g.cards[2].classes.add('Dead');
+    g.advance();
+    assert.match(g.messages.at(-1), /Confirmed portrait 2 via spectate bar/);
+    assert.deepEqual(g.commands, [2]);
 });
