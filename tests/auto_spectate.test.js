@@ -53,6 +53,7 @@ function match(...allies) {
         return players.map(([name, ...classes], index) => {
             const card = new Panel(container, 'TopBarPlayer' + (base + index), 'CitadelHudTopBarPlayer', ...classes);
             card.actualxoffset = index * 88;
+            new Panel(card, 'SpectatePlayerButtonPanel');
             const names = new Panel(card, 'PlayerNameNWContainer');
             const info = new Panel(names, '', 'Panel', 'PlayerInfoContainer');
             new Panel(info, '', 'Label', 'PlayerName').text = name;
@@ -61,7 +62,8 @@ function match(...allies) {
     }
     const cards = team('TeamFriendly', 'friend', [['Me', 'LocalPlayer'], ...allies], 0);
     const enemies = team('TeamEnemy', 'enemy', [['Aardvark'], ['Abe']], 6);
-    const commands = [];
+    const commands = []; // Portrait positions for the existing selection assertions.
+    const activations = [];
     const messages = [];
     const queue = [];
     let now = 100000;
@@ -86,20 +88,22 @@ function match(...allies) {
             queue.push({ at: now + Math.max(1, seconds * 1000), callback });
             queue.sort((a, b) => a.at - b.at);
         },
-        DispatchEvent(event, command) {
-            const parsed = /^citadel_spectate_topbar_player (\d+)$/.exec(command);
-            if (event !== 'CitadelConCommand' || !parsed) {
-                commands.push([event, command]);
+        DispatchEvent(event, button, source) {
+            activations.push([event, button, source]);
+            // Decode the actual button's parent. The same ID appears on both
+            // teams. Record an invalid event rather than throwing into the mod.
+            if (event !== 'Activated' || source !== 'mouse' || button?.id !== 'SpectatePlayerButtonPanel') {
+                commands.push('unexpected event');
                 return;
             }
-            const slot = Number(parsed[1]);
-            commands.push(slot);
-            // Native selection becomes visible to the mod on a later frame.
-            const ordered = cards.slice().sort((a, b) => a.actualxoffset - b.actualxoffset);
-            if (game.confirm) $.Schedule(0.016, () => watch(ordered[slot - 1]));
+            const card = button.GetParent();
+            const row = card.GetParent();
+            const ordered = row.Children().sort((a, b) => a.actualxoffset - b.actualxoffset);
+            commands.push(ordered.indexOf(card) + 1);
+            if (game.confirm) $.Schedule(0.016, () => watch(card));
         }
     };
-    const game = { cards, enemies, root, hud, core, top, commands, messages,
+    const game = { cards, enemies, root, hud, core, top, commands, activations, messages,
         advance, watch, die, respawn, reload, $, confirm: true };
     function reload() {
         vm.runInNewContext(source, { $, Date: class extends Date { static now() { return now; } } });
@@ -220,7 +224,7 @@ test('waits for a late party label before ordering the party', () => {
     assert.deepEqual(g.commands, [4]);
 });
 
-test('never passes display names to the console and breaks ties by portrait', () => {
+test('keeps display names out of events and breaks ties by portrait', () => {
     const g = match(['Alex";quit', 'InParty'], ['alex";quit', 'InParty']);
     g.die();
     assert.deepEqual(g.commands, [2]);
@@ -237,21 +241,20 @@ test('uses the prior watched card even if the game immediately switches after a 
     assert.deepEqual(g.commands, [3]);
 });
 
-test('an early command ignored during the death camera gets a late retry', () => {
+test('an unconfirmed portrait activation gets one retry', () => {
     const g = match(['Amy'], ['Zoe', 'InParty']);
     g.confirm = false;
     g.die();
-    g.advance(2900);
     assert.deepEqual(g.commands, [3]);
     g.watch(g.cards[1]);
     g.confirm = true;
     g.advance(4000);
     assert.deepEqual(g.commands, [3, 3]);
     assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
-    assert.deepEqual(g.messages.filter(m => /Chose|Requesting|Confirmed/.test(m)), [
+    assert.deepEqual(g.messages.filter(m => /Chose|Activating|Confirmed/.test(m)), [
         '[Auto Spectate] Chose party member in portrait 3.',
-        '[Auto Spectate] Requesting citadel_spectate_topbar_player 3 (attempt 1/2).',
-        '[Auto Spectate] Requesting citadel_spectate_topbar_player 3 (attempt 2/2).',
+        '[Auto Spectate] Activating portrait 3 (attempt 1/2).',
+        '[Auto Spectate] Activating portrait 3 (attempt 2/2).',
         '[Auto Spectate] Confirmed portrait 3 via SpectatorTarget.'
     ]);
 });
@@ -271,35 +274,37 @@ test('a missing spectator marker never causes blind cycling or endless retries',
     assert.deepEqual(g.commands, [2, 2]);
 });
 
-test('walks confirmed targets with Next Player when direct selection is ignored', () => {
+test('uses only the chosen portrait button, even with duplicate IDs and an existing watched player', () => {
     const g = match(['Amy'], ['Ben'], ['Zoe', 'InParty']);
-    g.watch(g.cards[1]);
-    g.confirm = false;
-    const dispatch = g.$.DispatchEvent;
-    let current = 1;
-    g.$.DispatchEvent = (event, command) => {
-        dispatch(event, command);
-        if (command === 'spec_next') g.$.Schedule(0.1, () => g.watch(g.cards[++current]));
-    };
-    g.die();
-    g.advance(15000);
-    const next = ['CitadelConCommand', 'spec_next'];
-    assert.deepEqual(g.commands, [4, 4, next, next]);
-    assert.equal(current, 3);
-    assert.equal(g.messages.filter(m => m.includes('Requesting spec_next')).length, 2);
-    assert.match(g.messages.at(-1), /Confirmed portrait 4/);
-    assert.equal(g.messages.some(m => m.includes('Could not confirm')), false);
-});
-
-test('even a stuck Next Player command stops instead of fighting the camera', () => {
-    const g = match(['Amy'], ['Zoe', 'InParty']);
     g.watch(g.cards[1]);
     g.confirm = false;
     g.die();
     g.advance(30000);
-    assert.deepEqual(g.commands, [3, 3, ['CitadelConCommand', 'spec_next']]);
-    assert.equal(g.messages.filter(m => m.includes('Could not confirm')).length, 1);
-    assert.match(g.messages.at(-1), /Next Player did not move/);
+    const button = g.cards[3].FindChild('SpectatePlayerButtonPanel');
+    assert.equal(g.activations.length, 2);
+    for (const [event, target, source] of g.activations) {
+        assert.equal(event, 'Activated');
+        assert.equal(target, button);
+        assert.equal(source, 'mouse');
+    }
+    assert.match(g.messages.at(-1), /Another portrait is selected/);
+});
+
+test('missing or unavailable buttons never redirect the click to a different ally', () => {
+    for (const state of ['missing', 'invalid', 'disabled', 'hidden', 'collapsed']) {
+        const g = match(['Amy'], ['Zoe', 'InParty']);
+        const button = g.cards[2].FindChild('SpectatePlayerButtonPanel');
+        if (state === 'missing') button.id = 'OtherControl';
+        if (state === 'invalid') button.IsValid = () => false;
+        if (state === 'disabled') button.enabled = false;
+        if (state === 'hidden') button.visible = false;
+        if (state === 'collapsed') button.actuallayoutheight = 0;
+        g.die();
+        g.advance(4000);
+        assert.deepEqual(g.activations, [], state);
+        g.respawn();
+        assert.deepEqual(g.activations, [], state);
+    }
 });
 
 test('respawning cancels a pending retry', () => {
@@ -351,7 +356,7 @@ test('requires a local player on the team and stops when the HUD is destroyed', 
     assert.equal(g.messages.length, count);
 });
 
-test('a spectator marker during the brief wait allows immediate selection', () => {
+test('spectator mode allows immediate activation during a death', () => {
     const g = match(['Amy']);
     g.cards[0].classes.add('Dead');
     g.hud.classes.add('dead');
@@ -365,21 +370,20 @@ test('a spectator marker during the brief wait allows immediate selection', () =
     assert.deepEqual(g.commands, [2]);
 });
 
-test('can pass a single non-player view in the Next Player cycle', () => {
+test('a replacement click panel is resolved again before retrying', () => {
     const g = match(['Amy'], ['Zoe', 'InParty']);
+    const ally = g.cards[2];
+    const old = ally.FindChild('SpectatePlayerButtonPanel');
     g.confirm = false;
-    g.watch(g.cards[1]);
-    const dispatch = g.$.DispatchEvent;
-    let steps = 0;
-    g.$.DispatchEvent = (event, command) => {
-        dispatch(event, command);
-        if (command === 'spec_next') g.watch(++steps === 1 ? null : g.cards[2]);
-    };
     g.die();
-    g.advance(10000);
-    assert.equal(steps, 2);
-    assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
-    assert.equal(g.messages.some(m => m.includes('Could not confirm')), false);
+    old.id = 'Detached';
+    const replacement = new Panel(ally, 'SpectatePlayerButtonPanel');
+    g.confirm = true;
+    g.advance(2500);
+    assert.equal(g.activations.length, 2);
+    assert.equal(g.activations[0][1], old);
+    assert.equal(g.activations[1][1], replacement);
+    assert.ok(ally.BHasClass('SpectatorTarget'));
 });
 
 test('all 243 combinations of living, dead and disconnected allies follow the same priority', () => {
@@ -444,7 +448,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v4.',
+        '[Auto Spectate] Loaded. Diagnostics v5.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
@@ -532,12 +536,12 @@ test('a temporarily unreadable HUD reports one failure and recovers on the next 
 
 test('dispatch exceptions are distinct from HUD errors and retries stay bounded', () => {
     const g = match(['Amy']);
-    g.$.DispatchEvent = () => { throw new Error('private command details'); };
+    g.$.DispatchEvent = () => { throw new Error('private activation details'); };
     g.die();
     g.advance(60000);
-    assert.equal(g.messages.filter(m => m.includes('CitadelConCommand failed')).length, 2);
+    assert.equal(g.messages.filter(m => m.includes('Activation failed')).length, 2);
     assert.equal(g.messages.filter(m => m.includes('Could not confirm')).length, 1);
-    assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|Confirmed portrait|private command/);
+    assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|Confirmed portrait|private activation/);
 });
 
 test('a death replay cancels retries and reports why the camera is paused', () => {
@@ -686,7 +690,7 @@ test('an unavailable F7 logger cannot prevent the status panel or spectating fro
     assert.match(detail.text, /Confirmed portrait 2/);
 });
 
-test('a still-running v2 loop is reported instead of sending competing camera commands', () => {
+test('a still-running v2 loop is reported instead of sending competing clicks', () => {
     const g = match(['Aaron']);
     const { detail } = sandboxCheck(g);
     g.top.__autoSpectate = {};
@@ -711,25 +715,43 @@ test('the transition out of the Hideout reuses the root without a stale camera s
     assert.deepEqual(g.commands, [3]);
 });
 
-test('five-second death with a blank dummy and no spec_mode gets both attempts at every poll offset', () => {
+test('a short Sandbox death activates a late button at every poll offset, even with a blank dummy', () => {
     for (let offset = 0; offset < 300; offset++) {
         const g = match([''], ['Zoe']);
         g.advance(offset);
-        g.confirm = false;
         g.cards[0].classes.add('Dead');
         g.hud.classes.add('dead');
-        g.advance(1000);
-        assert.deepEqual(g.commands, [3], 'first second, offset ' + offset);
-        g.advance(3000);
-        assert.deepEqual(g.commands, [3], 'still in death camera, offset ' + offset);
-        g.confirm = true;
-        g.advance(950);
-        assert.deepEqual(g.commands, [3, 3], 'late retry, offset ' + offset);
+        g.advance(3300);
+        assert.deepEqual(g.activations, []);
+        g.hud.classes.add('spec_mode');
+        g.advance(600);
+        assert.deepEqual(g.commands, [3], 'offset ' + offset);
         assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
         g.respawn();
         g.advance(5000);
-        assert.deepEqual(g.commands, [3, 3]);
+        assert.deepEqual(g.commands, [3]);
     }
+});
+
+test('a visibly laid out portrait works without an ancestor mode class', () => {
+    const g = match(['Dummy'], ['Bot']);
+    const button = g.cards[2].FindChild('SpectatePlayerButtonPanel');
+    button.visible = true;
+    button.actuallayoutheight = 125;
+    g.cards[0].classes.add('Dead');
+    g.advance(400);
+    assert.equal(g.activations.length, 1);
+    assert.equal(g.activations[0][1], button);
+});
+
+test('a whole death without any clickable portrait reports the wait after respawn', () => {
+    const g = match(['Amy']);
+    const { result } = sandboxCheck(g);
+    g.cards[0].classes.add('Dead');
+    g.advance(5000);
+    g.respawn();
+    assert.deepEqual(g.activations, []);
+    assert.match(result.text, /Last death.+[0-9]s.+Waiting for spectator mode/);
 });
 
 test('respawning before the early request leaves the camera alone', () => {
@@ -747,11 +769,11 @@ test('two short deaths survive absent class search and distinguish a request fro
     g.cards[1].FindChild('PlayerNameNWContainer').FindChildrenWithClassTraverse = undefined;
     g.cards[2].FindChild('PlayerNameNWContainer').FindChildrenWithClassTraverse = () => null;
     g.confirm = false;
-    g.cards[0].classes.add('Dead');
-    g.advance(5000);
+    g.die();
+    g.advance(3000);
     g.respawn();
     assert.deepEqual(g.commands, [3, 3]);
-    assert.match(result.text, /Last death.+portrait 3.+unconfirmed.+attempt 2\/2/i);
+    assert.match(result.text, /Last death.+unconfirmed portrait 3.+attempt 2\/2/i);
     assert.equal(result.style.visibility, 'visible');
     g.confirm = true;
     g.die();
@@ -869,7 +891,7 @@ test('a stock nested spectate label is usable only when populated and unambiguou
     g.confirm = false;
     g.die();
     label.text = 'Amy';
-    g.advance();
+    g.advance(200); // Observe both names before the retry becomes due.
     assert.doesNotMatch(g.messages.join('\n'), /Confirmed|Already watching/);
     g.cards[2].classes.add('Dead');
     g.advance();
