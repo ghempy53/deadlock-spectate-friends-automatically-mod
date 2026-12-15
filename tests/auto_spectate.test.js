@@ -316,19 +316,70 @@ test('respawning cancels a pending retry', () => {
     assert.deepEqual(g.commands, [2]);
 });
 
-test('recognizes a unique watched name when only the spectate bar updates', () => {
-    const g = match(['Zoe'], ['Amy']);
+function spectateBar(g, name) {
     const gameplay = new Panel(g.core, 'gameplay_hud');
     const container = new Panel(gameplay, 'spectate_container');
     const spec = new Panel(container, 'spectate_bar', 'CitadelHudSpectateBar', 'spectatingUnit');
     const label = new Panel(spec, '', 'Label', 'playerName');
-    label.text = 'Amy';
+    label.text = name;
+    return { spec, label };
+}
+
+test('recognizes a unique watched name when only the spectate bar updates', () => {
+    const g = match(['Zoe'], ['Amy']);
+    spectateBar(g, 'Amy');
     g.die();
     assert.deepEqual(g.commands, []);
     assert.match(g.messages.at(-1), /Already watching portrait 3 via spectate bar/);
     g.cards[2].classes.add('Dead');
     g.advance();
     assert.deepEqual(g.commands, [2]);
+});
+
+test('a name left over between deaths cannot turn the initial camera into a manual switch', () => {
+    const g = match(['Zoe'], ['Amy'], ['Ben']);
+    const { label } = spectateBar(g, 'Amy');
+    g.die();
+    g.respawn();
+    g.cards[0].classes.add('Dead');
+    g.advance(600); // The old name and spectatingUnit class remain outside spec_mode.
+    assert.deepEqual(g.commands, []);
+    g.hud.classes.add('spec_mode');
+    label.text = 'Zoe';
+    g.watch(g.cards[1]);
+    g.advance();
+    assert.deepEqual(g.commands, [3]);
+    assert.match(g.messages.at(-1), /Confirmed portrait 3 via SpectatorTarget/);
+    g.watch(g.cards[3]); // A later manual switch still wins.
+    g.advance(2500);
+    assert.deepEqual(g.commands, [3]);
+    assert.match(g.messages.at(-1), /Following that choice/);
+});
+
+test('a hidden or collapsed spectate bar cannot confirm a click in spectator mode', () => {
+    for (const state of [{ visible: false }, { actuallayoutheight: 0 }]) {
+        const g = match(['Amy']);
+        g.confirm = false;
+        const { spec } = spectateBar(g, 'Amy');
+        Object.assign(spec, state);
+        g.die();
+        assert.deepEqual(g.commands, [2]);
+        assert.doesNotMatch(g.messages.join('\n'), /Already watching|Confirmed/);
+        Object.assign(spec, { visible: true, actuallayoutheight: 100 });
+        g.advance();
+        assert.match(g.messages.at(-1), /Confirmed portrait 2 via spectate bar/);
+        assert.deepEqual(g.commands, [2]);
+    }
+});
+
+test('a visible laid-out bar still identifies the target without a mode class', () => {
+    const g = match(['Amy']);
+    const { spec } = spectateBar(g, 'Amy');
+    Object.assign(spec, { visible: true, actuallayoutheight: 100 });
+    g.cards[0].classes.add('Dead');
+    g.advance();
+    assert.match(g.messages.at(-1), /Already watching portrait 2 via spectate bar/);
+    assert.deepEqual(g.commands, []);
 });
 
 test('standalone spectators, replays and post-game screens never change targets', () => {
@@ -448,7 +499,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v5.',
+        '[Auto Spectate] Loaded. Diagnostics v6.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
