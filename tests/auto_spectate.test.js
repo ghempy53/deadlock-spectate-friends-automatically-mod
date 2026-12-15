@@ -98,8 +98,11 @@ function match(...allies) {
             if (game.confirm) $.Schedule(0.016, () => watch(ordered[slot - 1]));
         }
     };
-    const game = { cards, enemies, hud, commands, messages, advance, watch, die, respawn, $, confirm: true };
-    vm.runInNewContext(source, { $, Date: class extends Date { static now() { return now; } } });
+    const game = { cards, enemies, hud, commands, messages, advance, watch, die, respawn, reload, $, confirm: true };
+    function reload() {
+        vm.runInNewContext(source, { $, Date: class extends Date { static now() { return now; } } });
+    }
+    reload();
     advance();
     assert.deepEqual(commands, [], 'no camera actions while alive');
     function die() {
@@ -243,7 +246,12 @@ test('an early command ignored during the death camera gets a late retry', () =>
     g.advance(4000);
     assert.deepEqual(g.commands, [3, 3]);
     assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
-    assert.deepEqual(g.messages, ['[Auto Spectate] Loaded.', '[Auto Spectate] Chose party member in portrait 3.']);
+    assert.deepEqual(g.messages.filter(m => /Chose|Requesting|Confirmed/.test(m)), [
+        '[Auto Spectate] Chose party member in portrait 3.',
+        '[Auto Spectate] Requesting citadel_spectate_topbar_player 3 (attempt 1/2).',
+        '[Auto Spectate] Requesting citadel_spectate_topbar_player 3 (attempt 2/2).',
+        '[Auto Spectate] Confirmed portrait 3 via SpectatorTarget.'
+    ]);
 });
 
 test('a missing spectator marker never causes blind cycling or endless retries', () => {
@@ -253,6 +261,12 @@ test('a missing spectator marker never causes blind cycling or endless retries',
     g.advance(30000);
     assert.deepEqual(g.commands, [2, 2]);
     assert.equal(g.messages.filter(m => m.includes('Could not confirm')).length, 1);
+    assert.match(g.messages.at(-1), /No watched portrait detected/);
+    assert.ok(!g.messages.some(m => m.includes('Confirmed portrait')));
+    g.watch(g.cards[1]);
+    g.advance(10000);
+    assert.equal(g.messages.filter(m => m.includes('confirmed the target after retries')).length, 1);
+    assert.deepEqual(g.commands, [2, 2]);
 });
 
 test('walks confirmed targets with Next Player when direct selection is ignored', () => {
@@ -270,6 +284,8 @@ test('walks confirmed targets with Next Player when direct selection is ignored'
     const next = ['CitadelConCommand', 'spec_next'];
     assert.deepEqual(g.commands, [4, 4, next, next]);
     assert.equal(current, 3);
+    assert.equal(g.messages.filter(m => m.includes('Requesting spec_next')).length, 2);
+    assert.match(g.messages.at(-1), /Confirmed portrait 4/);
     assert.equal(g.messages.some(m => m.includes('Could not confirm')), false);
 });
 
@@ -281,6 +297,7 @@ test('even a stuck Next Player command stops instead of fighting the camera', ()
     g.advance(30000);
     assert.deepEqual(g.commands, [3, 3, ['CitadelConCommand', 'spec_next']]);
     assert.equal(g.messages.filter(m => m.includes('Could not confirm')).length, 1);
+    assert.match(g.messages.at(-1), /Next Player did not move/);
 });
 
 test('respawning cancels a pending retry', () => {
@@ -301,6 +318,7 @@ test('recognizes a unique watched name when only the spectate bar updates', () =
     label.text = 'Amy';
     g.die();
     assert.deepEqual(g.commands, []);
+    assert.match(g.messages.at(-1), /Already watching portrait 3 via spectate bar/);
     g.cards[2].classes.add('Dead');
     g.advance();
     assert.deepEqual(g.commands, [2]);
@@ -324,8 +342,10 @@ test('requires a local player on the team and stops when the HUD is destroyed', 
     assert.deepEqual(g.commands, []);
     g.$.GetContextPanel().IsValid = () => false;
     g.cards[0].classes.add('LocalPlayer');
+    const count = g.messages.length;
     g.advance(10000);
     assert.deepEqual(g.commands, []);
+    assert.equal(g.messages.length, count);
 });
 
 test('waits for spectator mode during the death animation and cancels on respawn', () => {
@@ -357,4 +377,177 @@ test('can pass a single non-player view in the Next Player cycle', () => {
     assert.equal(steps, 2);
     assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
     assert.equal(g.messages.some(m => m.includes('Could not confirm')), false);
+});
+
+test('all 243 combinations of living, dead and disconnected allies follow the same priority', () => {
+    const roster = [['Zoe', 'InParty'], ['Ben'], ['Finn', 'InParty'], ['Amy'], ['Cora', 'InParty']];
+    const priority = [6, 4, 2, 5, 3]; // Cora, Finn, Zoe, then Amy and Ben.
+    const states = [[], ['Dead'], ['Disconnected']];
+    let cases = [[]];
+    for (const player of roster) {
+        cases = cases.flatMap(team => states.map(state => [...team, [...player, ...state]]));
+    }
+    for (const team of cases) {
+        const g = match(...team);
+        const expected = priority.filter(slot => !team[slot - 2].some(s => s === 'Dead' || s === 'Disconnected'));
+        g.die();
+        for (const slot of expected) {
+            assert.ok(g.cards[slot - 1].BHasClass('SpectatorTarget'), JSON.stringify({ team, slot }));
+            g.cards[slot - 1].classes.add('Dead');
+            g.advance();
+        }
+        assert.deepEqual(g.commands, expected, JSON.stringify(team));
+    }
+});
+
+test('a party member dying before confirmation cancels their retry and picks the next friend', () => {
+    const g = match(['Amy'], ['Zoe', 'InParty'], ['Finn', 'InParty']);
+    g.confirm = false;
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+    g.cards[3].classes.add('Dead');
+    g.confirm = true;
+    g.advance(6000);
+    assert.deepEqual(g.commands, [4, 3]);
+    assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
+});
+
+test('a pending camera retry follows the player when the top bar reorders', () => {
+    const g = match(['Zoe', 'InParty'], ['Amy']);
+    g.confirm = false;
+    g.die();
+    g.cards[1].actualxoffset = 264;
+    g.confirm = true;
+    g.advance(6000);
+    assert.deepEqual(g.commands, [2, 3]);
+    assert.ok(g.cards[1].BHasClass('SpectatorTarget'));
+});
+
+test('reloading the HUD script retires the old polling loop and pending retry', () => {
+    const g = match(['Zoe', 'InParty'], ['Amy']);
+    g.confirm = false;
+    g.die();
+    g.reload();
+    g.advance(15000);
+    // One attempt from the old script and both attempts from its replacement.
+    assert.deepEqual(g.commands, [2, 2, 2]);
+    g.respawn();
+    g.confirm = true;
+    g.die();
+    assert.deepEqual(g.commands, [2, 2, 2, 2]);
+});
+
+test('one delayed startup summary survives noisy loading without logging every poll', () => {
+    const g = match(['Amy'], ['Bob']);
+    g.advance(60000);
+    assert.deepEqual(g.messages, [
+        '[Auto Spectate] Loaded. Diagnostics v2.',
+        '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
+        '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
+    ]);
+    assert.deepEqual(g.commands, []);
+});
+
+test('startup identifies missing HUD panels, empty portraits and missing local player', () => {
+    const g = match(['Amy']);
+    const top = g.$.GetContextPanel();
+    const teams = top.FindChild('TeamsContainer');
+    const row = teams.FindChild('TeamFriendly').FindChildTraverse('PlayersContainer');
+    top.children = [];
+    g.reload();
+    g.advance(20000);
+    // The first instance was replaced before its scheduled summary.
+    assert.equal(g.messages.filter(m => m.includes('Status after 8s')).length, 1);
+    assert.match(g.messages.at(-1), /Status after 8s. Waiting for TeamsContainer/);
+    top.children = [teams];
+    row.id = 'Unavailable';
+    g.advance(10000);
+    row.id = 'PlayersContainer';
+    row.children = [];
+    g.advance(10000);
+    row.children = g.cards.slice();
+    g.cards[0].classes.delete('LocalPlayer');
+    g.advance(10000);
+    g.cards[0].classes.add('LocalPlayer');
+    g.advance(10000);
+    assert.deepEqual(g.messages.slice(-4), [
+        '[Auto Spectate] Waiting for an allied PlayersContainer.',
+        '[Auto Spectate] Waiting for player portraits.',
+        '[Auto Spectate] Waiting for the LocalPlayer marker.',
+        '[Auto Spectate] HUD ready. Local player alive. Team portraits 2.'
+    ]);
+    assert.deepEqual(g.commands, []);
+});
+
+test('a wipe and respawn emit transitions once even after long waits', () => {
+    const g = match(['Amy', 'Dead']);
+    g.die();
+    g.advance(60000);
+    assert.equal(g.messages.filter(m => m.includes('Waiting for a living teammate')).length, 1);
+    assert.deepEqual(g.commands, []);
+    g.cards[1].classes.delete('Dead');
+    g.advance();
+    const count = g.messages.length;
+    g.advance(60000);
+    assert.equal(g.messages.length, count);
+    g.respawn();
+    g.advance(30000);
+    assert.deepEqual(g.commands, [2]);
+    assert.equal(g.messages.filter(m => m.includes('respawned')).length, 1);
+});
+
+test('party and fallback decisions include counts, never names or injected text', () => {
+    const g = match(['private_teammate'], ['private_friend\n[Auto Spectate] forged', 'InParty']);
+    g.die();
+    g.cards[2].classes.add('Disconnected');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 2]);
+    const lines = g.messages.join('\n');
+    assert.match(lines, /Living teammates 2. InParty 1/);
+    assert.match(lines, /Previous target disconnected/);
+    assert.match(lines, /Living teammates 1. InParty 0/);
+    assert.match(lines, /Chose teammate in portrait 2/);
+    assert.doesNotMatch(lines, /private_|forged/);
+    assert.ok(g.messages.every(m => m.startsWith('[Auto Spectate] ')));
+});
+
+test('a temporarily unreadable HUD reports one failure and recovers on the next good poll', () => {
+    const g = match(['Amy']);
+    const top = g.$.GetContextPanel();
+    const find = top.FindChild;
+    top.FindChild = () => { throw new Error('private panel contents'); };
+    g.die();
+    g.advance(6000);
+    assert.deepEqual(g.commands, []);
+    top.FindChild = find;
+    g.advance(5000);
+    assert.deepEqual(g.commands, [2]);
+    assert.equal(g.messages.filter(m => m.includes('HUD read failed')).length, 1);
+    assert.equal(g.messages.filter(m => m.includes('HUD polling recovered')).length, 1);
+    assert.doesNotMatch(g.messages.join('\n'), /private panel/);
+});
+
+test('dispatch exceptions are distinct from HUD errors and retries stay bounded', () => {
+    const g = match(['Amy']);
+    g.$.DispatchEvent = () => { throw new Error('private command details'); };
+    g.die();
+    g.advance(60000);
+    assert.equal(g.messages.filter(m => m.includes('CitadelConCommand failed')).length, 2);
+    assert.equal(g.messages.filter(m => m.includes('Could not confirm')).length, 1);
+    assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|Confirmed portrait|private command/);
+});
+
+test('a death replay cancels retries and reports why the camera is paused', () => {
+    const g = match(['Amy']);
+    g.confirm = false;
+    g.die();
+    g.hud.classes.add('deathReplayActive');
+    g.advance(20000);
+    assert.deepEqual(g.commands, [2]);
+    assert.equal(g.messages.filter(m => m.includes('] Paused during deathReplayActive')).length, 1);
+    g.hud.classes.delete('deathReplayActive');
+    g.confirm = true;
+    g.advance();
+    assert.deepEqual(g.commands, [2, 2]);
+    assert.match(g.messages.at(-1), /Confirmed portrait 2/);
 });

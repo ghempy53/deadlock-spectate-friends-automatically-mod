@@ -21,18 +21,37 @@ No keys or settings need to change. To remove it, disable the mod and restart De
 - You can switch players manually. A friend respawning won't interrupt a living target. If the team is wiped, the mod waits for someone to come back. It stops when you respawn.
 - Deadlock can keep the death camera for a few seconds. The mod checks for the watched portrait, retries a missed switch and can step through teammates with **Next Player** if it still sees the wrong player.
 
+## Reading the F7 console
+
+Search the console for `[Auto Spectate]`. The script starts when Deadlock loads the top bar, which may happen after the main menu. During startup it repeats the current HUD status once after eight seconds so you can find it after other loading messages.
+
+| Message | What it tells you |
+| --- | --- |
+| `Loaded. Diagnostics v2.` | This version of the script started. |
+| `Waiting for…` | The message identifies the missing HUD panel, local player marker, names or other condition. |
+| `HUD ready. Local player alive.` | The script found your portrait and is watching for a death. |
+| `Living teammates 4. InParty 2.` | Of four available teammates, two have the party marker. Counts exclude you. |
+| `Chose` and `Requesting` | The mod picked a portrait and asked the game to switch. |
+| `Confirmed` or `Already watching` | The HUD identifies the chosen player as the current target. |
+| `Could not confirm` | The message explains why the mod stopped retrying. |
+
+If you see no startup line after the top bar appears, check that the mod is enabled and another mod hasn't replaced the same layout. For troubleshooting, copy the filtered lines from one death through respawn. The diagnostics use portrait numbers and counts and omit player names and Steam IDs.
+
 ## Compatibility and testing
 
 Built for [Deadlock client 6913](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). The simulated HUD tests and package checks pass. **Live match testing is still needed** to confirm party detection and camera switching during respawn.
 
 For a private match check, join with two friends and another teammate whose name sorts before theirs. Die while all three are alive. Check the first friend's camera, then the second friend's when the first dies, then the other teammate's when both friends are dead. Check that you regain control on respawn. If the camera doesn't change, look for `[Auto Spectate]` in the F7 console.
 
+## Run the offline tests
+
+Run `node --test` from this directory with Node.js 20 or newer. The tests simulate the HUD, including all 243 combinations of five teammates being alive, dead or disconnected. They also check what gets logged when the HUD loads late or a camera request goes unanswered. No game, party, network access or Modlock installation is needed for these tests.
+
 ## Build from source
 
 Use Node.js 20+, Python 3.11+ and [Modlock v0.1.150](https://github.com/paralin/modlock/releases/tag/v0.1.150). Put Modlock on your PATH, put the executable in `.tools/`, or set `MODLOCK` to its path.
 
 ```sh
-node --test
 python3 tools/build.py
 ```
 
