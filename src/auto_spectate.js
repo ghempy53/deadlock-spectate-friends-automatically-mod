@@ -1,24 +1,38 @@
 // Loaded once per match HUD, from citadel_hud_top_bar.xml.
 (() => {
     'use strict';
+    function log(message) {
+        $.Msg('[Auto Spectate] ' + message);
+    }
+
+    log('Loaded. Diagnostics v2.');
     const bar = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'inPostGame', 'GameStatePostGame', 'GameStatePostGamePlayOfTheGame'];
     const instance = {};
     bar.__autoSpectate = instance;
     let session = null;
-    let warned = false;
+    let lastStatus = '';
+    let hudError = false;
 
-    function hudHas(classes) {
-        for (let panel = bar; panel; panel = panel.GetParent()) {
-            if (classes.some(name => panel.BHasClass(name))) return true;
-        }
-        return false;
+    // A single polling state can last for minutes. Log only transitions.
+    function status(message) {
+        if (message !== lastStatus) log(message);
+        lastStatus = message;
     }
 
-    function teamWhileDead() {
+    function hudClass(classes) {
+        for (let panel = bar; panel; panel = panel.GetParent()) {
+            const match = classes.find(name => panel.BHasClass(name));
+            if (match) return match;
+        }
+        return null;
+    }
+
+    function readTeam() {
         const teams = bar.FindChild('TeamsContainer');
-        if (!teams) return null;
+        if (!teams) return { waiting: 'Waiting for TeamsContainer.' };
+        let waiting = 'Waiting for an allied PlayersContainer.';
         for (const team of teams.Children()) {
             // "friend" is the allied *side*. Only InParty means a party member.
             if (team.BHasClass('enemy')) continue;
@@ -27,11 +41,10 @@
             const cards = row.Children().filter(p =>
                 (p.paneltype || p.type) === 'CitadelHudTopBarPlayer');
             const local = cards.find(p => p.BHasClass('LocalPlayer'));
-            if (local && local.BHasClass('Dead') && !local.BHasClass('Disconnected')) {
-                return cards;
-            }
+            if (local) return { cards, local };
+            waiting = cards.length ? 'Waiting for the LocalPlayer marker.' : 'Waiting for player portraits.';
         }
-        return null;
+        return { waiting };
     }
 
     function nameLabel(card) {
@@ -64,9 +77,12 @@
         if (!session.namesReadyBy) session.namesReadyBy = now + 600;
         if (now < session.namesReadyBy && pool.some(p => !p.name)) return null;
         // Stable sort leaves ties in portrait order. Skip empty non-party slots.
-        return pool.filter(p => p.name || p.party).sort((a, b) =>
+        const best = pool.filter(p => p.name || p.party).sort((a, b) =>
             Number(!a.name) - Number(!b.name) || a.name.localeCompare(b.name)
         )[0];
+        if (!best) return null;
+        log('Living teammates ' + living.length + '. InParty ' + party.length + '.');
+        return best;
     }
 
     function watchedCard(living) {
@@ -84,53 +100,86 @@
         return matches.length === 1 ? matches[0] : null;
     }
 
-    function follow(card) {
+    function follow(card, verified = true) {
         session.following = card;
+        session.verified = verified;
         session.request = null;
         session.namesReadyBy = 0;
+    }
+
+    function sendCommand(command, detail) {
+        status('Requesting ' + command + ' (' + detail + ').');
+        try {
+            $.DispatchEvent('CitadelConCommand', command);
+        } catch (_) {
+            log('CitadelConCommand failed for ' + command + '.');
+        }
     }
 
     function update(cards) {
         const now = Date.now();
         // The stock death camera may keep control for four seconds even
         // after the HUD has switched to spectator mode.
-        if (!session) session = { cameraReadyBy: now + 4100, following: null, request: null };
+        if (!session) {
+            status('Local death detected.');
+            session = { cameraReadyBy: now + 4100, following: null, request: null };
+        }
         const living = cards.filter(p => !p.BHasClass('LocalPlayer') && !p.BHasClass('Dead') &&
             !p.BHasClass('Disconnected') && p.visible !== false);
-        if (!living.length) return follow(null);
-
-        const watched = watchedCard(living);
         // Test the previous target first. Deadlock may already have moved the
         // camera elsewhere in the same frame that the watched player died.
-        if (living.includes(session.following)) {
-            if (watched) follow(watched); // Respect manual switches.
+        const previous = session.following || (session.request && session.request.target);
+        if (previous && !living.includes(previous)) {
+            const reason = !cards.includes(previous) ? 'left the team' :
+                previous.BHasClass('Disconnected') ? 'disconnected' :
+                previous.BHasClass('Dead') ? 'died' : 'became unavailable';
+            log('Previous target ' + reason + '.');
+            follow(null);
+        }
+        if (!living.length) {
+            status('Waiting for a living teammate.');
+            return follow(null);
+        }
+
+        const watched = watchedCard(living);
+        if (session.following) {
+            if (watched && (watched !== session.following || !session.verified)) {
+                status(watched === session.following ? 'HUD confirmed the target after retries stopped.' :
+                    'Camera changed to another living teammate. Following that choice.');
+                follow(watched); // Respect manual switches.
+            }
             return;
         }
-        session.following = null;
-        if (!watched && now < session.cameraReadyBy && !hudHas(['spec_mode'])) return;
+        if (!watched && now < session.cameraReadyBy && !hudClass(['spec_mode'])) {
+            return status('Waiting for spectator mode after death.');
+        }
 
         // Count ALL portraits from the left, including our own and dead slots.
         // Street Brawl can display the row in reverse child order.
         cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
-        if (!session.request || !living.includes(session.request.target)) {
+        if (!session.request) {
             const best = choose(cards.filter(card => living.includes(card)), now);
-            if (!best) return;
+            if (!best) return status('Waiting for player names.');
             session.request = { target: best.card, attempts: 0, steps: 0, nextAt: 0 };
             session.namesReadyBy = 0;
-            $.Msg('[Auto Spectate] Chose ' + (best.party ? 'party member' : 'teammate') +
+            log('Chose ' + (best.party ? 'party member' : 'teammate') +
                 ' in portrait ' + (cards.indexOf(best.card) + 1) + '.');
         }
         const request = session.request;
-        if (watched === request.target) return follow(watched);
-        if (now < request.nextAt) return;
-
         const slot = cards.indexOf(request.target) + 1;
-        if (slot < 1 || slot > 6) return;
+        if (watched === request.target) {
+            const source = watched.BHasClass('SpectatorTarget') ? 'SpectatorTarget' : 'spectate bar';
+            status((request.attempts ? 'Confirmed' : 'Already watching') + ' portrait ' + slot +
+                ' via ' + source + '.');
+            return follow(watched);
+        }
+        if (now < request.nextAt) return;
+        if (slot < 1 || slot > 6) return status('Skipping invalid allied portrait ' + slot + '.');
         if (request.attempts < 2) {
             // Use only numeric positions. Never interpolate a player's name into a command.
             request.attempts++;
             request.nextAt = Math.max(now + 750, session.cameraReadyBy);
-            $.DispatchEvent('CitadelConCommand', 'citadel_spectate_topbar_player ' + slot);
+            sendCommand('citadel_spectate_topbar_player ' + slot, 'attempt ' + request.attempts + '/2');
         } else if ((watched || request.steps > 0) && request.steps < cards.length &&
                 watched !== request.lastStep) {
             // Some clients only accept Next Player during respawn. Check the
@@ -139,26 +188,55 @@
             request.lastStep = watched;
             request.steps++;
             request.nextAt = now + 500;
-            $.DispatchEvent('CitadelConCommand', 'spec_next');
+            sendCommand('spec_next', 'step ' + request.steps + '/' + cards.length + ', target ' + slot);
         } else {
-            $.Msg('[Auto Spectate] Could not confirm portrait ' + slot + '. Stopping retries.');
-            follow(watched || request.target);
+            const reason = !watched ? 'No watched portrait detected.' :
+                watched === request.lastStep ? 'Next Player did not move.' : 'Reached the step limit.';
+            status('Could not confirm portrait ' + slot + '. ' + reason + ' Stopping retries.');
+            follow(watched || request.target, !!watched);
         }
     }
 
+    function pollHud() {
+        const { cards, local, waiting } = readTeam();
+        if (waiting) {
+            session = null;
+            return status(waiting);
+        }
+        const paused = hudClass(excluded);
+        if (paused || local.BHasClass('Disconnected')) {
+            session = null;
+            return status(paused ? 'Paused during ' + paused + '.' : 'Local player disconnected.');
+        }
+        if (!local.BHasClass('Dead')) {
+            if (session) log('Local player respawned. Stopped spectating.');
+            session = null;
+            return status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
+        }
+        update(cards);
+    }
+
+    function active() {
+        return bar.IsValid() && bar.__autoSpectate === instance;
+    }
+
     function tick() {
-        if (!bar.IsValid() || bar.__autoSpectate !== instance) return;
+        if (!active()) return;
         try {
-            const cards = teamWhileDead();
-            if (!cards || hudHas(excluded)) session = null;
-            else update(cards);
-        } catch (error) {
-            if (!warned) $.Msg('[Auto Spectate] HUD unavailable. ' + error);
-            warned = true;
+            pollHud();
+            if (hudError) log('HUD polling recovered.');
+            hudError = false;
+        } catch (_) {
+            if (!hudError) log('HUD read failed. Retrying.');
+            hudError = true;
         }
         $.Schedule(session ? 0.15 : 0.3, tick);
     }
 
-    $.Msg('[Auto Spectate] Loaded.');
     $.Schedule(0, tick);
+    // Repeat startup state once after noisy loading logs. A death already
+    // produces more useful diagnostics, so don't repeat camera events.
+    $.Schedule(8, () => {
+        if (active() && !session) log('Status after 8s. ' + (hudError ? 'Waiting for HUD recovery.' : lastStatus));
+    });
 })();
