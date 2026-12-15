@@ -1,6 +1,8 @@
 # Auto Spectate Friends for Deadlock
 
-[**Download auto-spectate.vpk**](./auto-spectate.vpk?raw=true)
+[**Download Auto Spectate**](./auto-spectate.vpk?raw=true) · [**Download Sandbox Check**](./auto-spectate-sandbox-check.vpk?raw=true)
+
+**Enable only one VPK at a time.** Both versions spectate teammates and log to F7. Sandbox Check also displays a live status panel below the top bar wherever that HUD is visible.
 
 When you die, the camera follows the first living member of your party in alphabetical order. If no party member is alive, it follows the first living teammate alphabetically. When the person you're watching dies or disconnects, the mod checks your party again before choosing another teammate.
 
@@ -8,11 +10,25 @@ For example, if you queue with **Zoe** and **Mia** and your other teammates are 
 
 ## Install
 
-1. Close Deadlock and download the VPK above.
+1. Close Deadlock and download the version you want to use.
 2. In [Deadlock Mod Manager](https://docs.deadlockmods.app/using-mod-manager/library#add-local-mods), open **Mods Library → Add Local Mod** and drop in the VPK.
-3. Name it **Auto Spectate Friends**, enable it and launch the modded game.
+3. Name it **Auto Spectate Friends** or **Auto Spectate Sandbox Check**. Disable the other version, enable the one you're testing and launch the modded game.
 
 No keys or settings need to change. To remove it, disable the mod and restart Deadlock. Other mods that replace `panorama/layout/citadel_hud_top_bar.vxml_c` can conflict.
+
+## Test in Sandbox without friends
+
+Enable **Sandbox Check**, enter Hero Sandbox and look just below the top bar.
+
+| What you see | What it means |
+| --- | --- |
+| No panel | Check that Sandbox Check is enabled, the top bar is visible and no other mod replaces it. |
+| Amber `LAYOUT ONLY` that stays on screen | Deadlock loaded the layout, but the script hasn't updated the panel. |
+| `RUNNING` with an advancing timer | The script is updating the HUD. Read the second line for its current state. |
+| `HUD ready. Local player alive.` | The script found your player portrait. |
+| `Waiting for…` | The script is waiting for the indicated panel, marker or game state. |
+
+This checks loading and player detection. Testing party priority and camera switches requires living teammates and a death. Switch back to the standard VPK after testing to remove the panel.
 
 ## What to expect
 
@@ -55,6 +71,6 @@ Use Node.js 20+, Python 3.11+ and [Modlock v0.1.150](https://github.com/paralin/
 python3 tools/build.py
 ```
 
-The build downloads and verifies the [stock top bar layout](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar.xml), adds a single script include, compiles the two resources and checks both by decompiling them. The output is `auto-spectate.vpk`.
+The build verifies the [stock top bar layout](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar.xml) and adds the same script to both versions. It decompiles both packages and checks that only the Sandbox Check layout contains the status panel before writing `auto-spectate.vpk` and `auto-spectate-sandbox-check.vpk`.
 
 After a client update, compare the layout, [player states](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css) and [spectator commands](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/DumpSource2/commands.txt). If the layout changed, update the revision and SHA-256 in `tools/build.py` and refresh the cached XML in `build/spectate/`.

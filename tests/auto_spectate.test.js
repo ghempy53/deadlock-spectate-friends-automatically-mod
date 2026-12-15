@@ -551,3 +551,24 @@ test('a death replay cancels retries and reports why the camera is paused', () =
     assert.deepEqual(g.commands, [2, 2]);
     assert.match(g.messages.at(-1), /Confirmed portrait 2/);
 });
+
+test('the non-interactive status panel shows a live timer, HUD state and missing local marker', () => {
+    const g = match(['Amy']);
+    const box = new Panel(g.$.GetContextPanel(), 'ASCheck');
+    const title = new Panel(box, 'ASCheckTitle', 'Label');
+    title.style = {};
+    const detail = new Panel(box, 'ASCheckDetail', 'Label');
+    g.advance(500);
+    assert.match(title.text, /RUNNING.+1s/);
+    assert.match(detail.text, /HUD ready/);
+    g.cards[0].classes.delete('LocalPlayer');
+    g.advance(1000);
+    assert.match(title.text, /RUNNING.+2s/);
+    assert.match(detail.text, /Waiting for the LocalPlayer marker/);
+    assert.deepEqual(g.commands, []);
+    g.cards[0].classes.add('LocalPlayer');
+    g.die();
+    assert.match(detail.text, /Confirmed portrait 2/);
+    g.respawn();
+    assert.match(detail.text, /HUD ready/);
+});
