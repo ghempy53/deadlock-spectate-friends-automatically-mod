@@ -1,16 +1,19 @@
-// Loaded once per match HUD, from citadel_hud_top_bar.xml.
+// base_hud.xml owns the polling loop. A match can replace its top bar.
 (() => {
     'use strict';
     function log(message) {
-        $.Msg('[Auto Spectate] ' + message);
+        try { $.Msg('[Auto Spectate] ' + message); }
+        catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v2.');
-    const bar = $.GetContextPanel();
+    log('Loaded. Diagnostics v3.');
+    const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
+        'connectedToHideout', 'InHideout', 'HideoutViewing',
         'inPostGame', 'GameStatePostGame', 'GameStatePostGamePlayOfTheGame'];
     const instance = {};
-    bar.__autoSpectate = instance;
+    root.__autoSpectate = instance;
+    let bar = null;
     let session = null;
     let lastStatus = '';
     let hudError = false;
@@ -116,13 +119,13 @@
         }
     }
 
-    function update(cards) {
+    function update(cards, local) {
         const now = Date.now();
         // The stock death camera may keep control for four seconds even
         // after the HUD has switched to spectator mode.
-        if (!session) {
+        if (!session || session.local !== local) {
             status('Local death detected.');
-            session = { cameraReadyBy: now + 4100, following: null, request: null };
+            session = { local, cameraReadyBy: now + 4100, following: null, request: null };
         }
         const living = cards.filter(p => !p.BHasClass('LocalPlayer') && !p.BHasClass('Dead') &&
             !p.BHasClass('Disconnected') && p.visible !== false);
@@ -197,7 +200,32 @@
         }
     }
 
+    function missingPanel(name) {
+        bar = null;
+        session = null;
+        status('Waiting for ' + name + '.');
+    }
+
     function pollHud() {
+        // Follow the short stock path each time. A detached panel can still
+        // be valid while the HUD has already installed its replacement.
+        const hud = root.FindChild('Hud');
+        if (!hud || !hud.IsValid()) return missingPanel('Hud');
+        const core = hud.Children().find(p => p.IsValid() && p.BHasClass('HudCore'));
+        if (!core) return missingPanel('HudCore');
+        const current = core.FindChild('TopBar');
+        if (!current || !current.IsValid()) return missingPanel('TopBar');
+        if (bar !== current) {
+            bar = current;
+            session = null;
+        }
+
+        // Older versions owned the top bar. Running both loops would make
+        // them compete for the camera even though the files no longer overlap.
+        if (bar.__autoSpectate) {
+            session = null;
+            return status('Older Auto Spectate detected. Disable the older VPK.');
+        }
         const { cards, local, waiting } = readTeam();
         if (waiting) {
             session = null;
@@ -213,27 +241,38 @@
             session = null;
             return status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
         }
-        update(cards);
+        update(cards, local);
     }
 
     function active() {
-        return bar.IsValid() && bar.__autoSpectate === instance;
+        return root.IsValid() && root.__autoSpectate === instance;
     }
 
     // The XML-only label stays amber if this script never gets to the poll.
     let lastDisplay = '';
     const startedAt = Date.now();
+    function gameClock() {
+        if (!bar || hudError) return '';
+        try {
+            const label = bar.FindChildTraverse('GameTime');
+            const time = (label && label.text || '').trim();
+            return /^\d{1,3}:[0-5]\d$/.test(time) ? '   /   ' + time : '';
+        } catch (_) {
+            return '';
+        }
+    }
+
     function showCheck() {
         const seconds = Math.floor((Date.now() - startedAt) / 1000);
         const state = hudError ? 'HUD read failed. Retrying.' : lastStatus;
         const key = seconds + '/' + state;
         if (lastDisplay === key) return;
-        const box = bar.FindChild('ASCheck');
+        const box = root.FindChild('ASCheck');
         if (!box) return;
         const title = box.FindChild('ASCheckTitle');
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
-        title.text = 'AUTO SPECTATE   /   RUNNING   /   ' + seconds + 's';
+        title.text = 'AUTO SPECTATE   /   V3   /   RUNNING   /   ' + seconds + 's' + gameClock();
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         lastDisplay = key;

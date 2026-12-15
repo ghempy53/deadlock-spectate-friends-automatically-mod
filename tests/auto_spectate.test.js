@@ -41,7 +41,8 @@ class Panel {
 }
 
 function match(...allies) {
-    const hud = new Panel(null, 'Hud', 'CitadelHud', 'WindowRoot');
+    const root = new Panel(null, '', 'Panel', 'WindowRoot');
+    const hud = new Panel(root, 'Hud', 'CitadelHud', 'WindowRoot');
     const core = new Panel(hud, '', 'Panel', 'HudCore');
     const top = new Panel(core, 'TopBar', 'CitadelHudTopBar');
     const teams = new Panel(top, 'TeamsContainer');
@@ -79,7 +80,7 @@ function match(...allies) {
         now = stop;
     }
     const $ = {
-        GetContextPanel: () => top,
+        GetContextPanel: () => root,
         Msg(message) { messages.push(message); },
         Schedule(seconds, callback) {
             queue.push({ at: now + Math.max(1, seconds * 1000), callback });
@@ -98,7 +99,8 @@ function match(...allies) {
             if (game.confirm) $.Schedule(0.016, () => watch(ordered[slot - 1]));
         }
     };
-    const game = { cards, enemies, hud, commands, messages, advance, watch, die, respawn, reload, $, confirm: true };
+    const game = { cards, enemies, root, hud, core, top, commands, messages,
+        advance, watch, die, respawn, reload, $, confirm: true };
     function reload() {
         vm.runInNewContext(source, { $, Date: class extends Date { static now() { return now; } } });
     }
@@ -311,7 +313,7 @@ test('respawning cancels a pending retry', () => {
 
 test('recognizes a unique watched name when only the spectate bar updates', () => {
     const g = match(['Zoe'], ['Amy']);
-    const gameplay = new Panel(g.$.GetContextPanel().GetParent(), 'gameplay_hud');
+    const gameplay = new Panel(g.core, 'gameplay_hud');
     const container = new Panel(gameplay, 'spectate_container');
     const spec = new Panel(container, 'spectate_bar', 'CitadelHudSpectateBar', 'spectatingUnit');
     const label = new Panel(spec, '', 'Label', 'playerName');
@@ -325,7 +327,8 @@ test('recognizes a unique watched name when only the spectate bar updates', () =
 });
 
 test('standalone spectators, replays and post-game screens never change targets', () => {
-    for (const state of ['TeamSpectator', 'deathReplayActive', 'replay_playback', 'GameStatePostGame']) {
+    for (const state of ['TeamSpectator', 'deathReplayActive', 'replay_playback', 'GameStatePostGame',
+        'connectedToHideout', 'InHideout', 'HideoutViewing']) {
         const g = match(['Amy', 'InParty']);
         g.hud.classes.add(state);
         g.die();
@@ -441,7 +444,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v2.',
+        '[Auto Spectate] Loaded. Diagnostics v3.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
@@ -450,7 +453,7 @@ test('one delayed startup summary survives noisy loading without logging every p
 
 test('startup identifies missing HUD panels, empty portraits and missing local player', () => {
     const g = match(['Amy']);
-    const top = g.$.GetContextPanel();
+    const top = g.top;
     const teams = top.FindChild('TeamsContainer');
     const row = teams.FindChild('TeamFriendly').FindChildTraverse('PlayersContainer');
     top.children = [];
@@ -513,7 +516,7 @@ test('party and fallback decisions include counts, never names or injected text'
 
 test('a temporarily unreadable HUD reports one failure and recovers on the next good poll', () => {
     const g = match(['Amy']);
-    const top = g.$.GetContextPanel();
+    const top = g.top;
     const find = top.FindChild;
     top.FindChild = () => { throw new Error('private panel contents'); };
     g.die();
@@ -552,12 +555,17 @@ test('a death replay cancels retries and reports why the camera is paused', () =
     assert.match(g.messages.at(-1), /Confirmed portrait 2/);
 });
 
-test('the non-interactive status panel shows a live timer, HUD state and missing local marker', () => {
-    const g = match(['Amy']);
-    const box = new Panel(g.$.GetContextPanel(), 'ASCheck');
+function sandboxCheck(g) {
+    const box = new Panel(g.root, 'ASCheck');
     const title = new Panel(box, 'ASCheckTitle', 'Label');
     title.style = {};
     const detail = new Panel(box, 'ASCheckDetail', 'Label');
+    return { title, detail };
+}
+
+test('the non-interactive status panel shows a live timer, HUD state and missing local marker', () => {
+    const g = match(['Amy']);
+    const { title, detail } = sandboxCheck(g);
     g.advance(500);
     assert.match(title.text, /RUNNING.+1s/);
     assert.match(detail.text, /HUD ready/);
@@ -571,4 +579,132 @@ test('the non-interactive status panel shows a live timer, HUD state and missing
     assert.match(detail.text, /Confirmed portrait 2/);
     g.respawn();
     assert.match(detail.text, /HUD ready/);
+});
+
+test('the base HUD reports startup before the match HUD, its core or the top bar exists', () => {
+    const g = match(['Amy']);
+    g.root.children = [];
+    const { title, detail } = sandboxCheck(g);
+    g.reload();
+    g.advance(9000);
+    assert.match(title.text, /RUNNING/);
+    assert.equal(detail.text, 'Waiting for Hud.');
+    assert.match(g.messages.at(-1), /Status after 8s. Waiting for Hud\./);
+    g.root.children.push(g.hud);
+    g.hud.children = [];
+    g.advance();
+    assert.equal(detail.text, 'Waiting for HudCore.');
+    g.hud.children.push(g.core);
+    g.core.children = [];
+    g.advance();
+    assert.equal(detail.text, 'Waiting for TopBar.');
+    g.core.children.push(g.top);
+    g.advance();
+    assert.match(detail.text, /HUD ready/);
+    g.die();
+    assert.deepEqual(g.commands, [2]);
+});
+
+test('the base HUD survives top bar destruction and drops pending camera requests', () => {
+    const g = match(['Aaron'], ['Zoe', 'InParty']);
+    const { title, detail } = sandboxCheck(g);
+    g.confirm = false;
+    g.die();
+    g.top.IsValid = () => false;
+    g.advance(15000);
+    assert.deepEqual(g.commands, [3]);
+    assert.match(title.text, /RUNNING.+16s/);
+    assert.equal(detail.text, 'Waiting for TopBar.');
+    const next = match(['Aaron'], ['Zoe']);
+    g.core.children = [next.top];
+    next.top.parent = g.core;
+    g.advance();
+    assert.match(detail.text, /HUD ready/);
+    next.cards[0].classes.add('Dead');
+    g.advance(500);
+    assert.deepEqual(g.commands, [3, 2]);
+});
+
+test('replacing an attached bar or local slot without a gap retires the previous camera session', () => {
+    for (const replace of ['bar', 'local', 'empty row']) {
+        const g = match(['Aaron'], ['Zoe', 'InParty']);
+        g.die();
+        assert.deepEqual(g.commands, [3]);
+        g.cards[2].classes.delete('InParty');
+        const row = g.cards[0].GetParent();
+        if (replace === 'bar') {
+            // A new bar adopts the old team panels while the old bar is still valid.
+            g.core.children = [];
+            const top = new Panel(g.core, 'TopBar', 'CitadelHudTopBar');
+            const teams = g.top.children.pop();
+            teams.parent = top;
+            top.children.push(teams);
+        } else if (replace === 'local') {
+            g.cards[0] = new Panel(row, 'TopBarPlayer0', 'CitadelHudTopBarPlayer', 'LocalPlayer', 'Dead');
+            row.children = g.cards.slice();
+        } else {
+            row.children = [];
+            g.advance();
+            row.children = g.cards.slice();
+        }
+        g.advance();
+        assert.deepEqual(g.commands, [3, 2], replace);
+    }
+});
+
+test('Sandbox Check reads only a valid clock from the current top bar and never logs its text', () => {
+    const g = match();
+    new Panel(g.root, 'GameTime', 'Label').text = '99:59';
+    const clock = new Panel(new Panel(g.top, '', 'Panel', 'GameClock'), 'GameTime', 'Label');
+    const { title } = sandboxCheck(g);
+    clock.text = ' 2:35 ';
+    g.advance(500);
+    assert.match(title.text, /RUNNING.+1s.+2:35$/);
+    clock.text = '02:36';
+    g.advance();
+    assert.match(title.text, /RUNNING.+2s.+02:36$/);
+    for (const text of ['{s:game_clock}', '2:66', 'private', '0:01 extra']) {
+        clock.text = text;
+        g.advance();
+        assert.match(title.text, /RUNNING.+\d+s$/);
+    }
+    assert.doesNotMatch(g.messages.join('\n'), /private|game_clock|2:35|02:36|99:59/);
+});
+
+test('an unavailable F7 logger cannot prevent the status panel or spectating from starting', () => {
+    const g = match(['Zoe']);
+    const { title, detail } = sandboxCheck(g);
+    g.$.Msg = () => { throw new Error('console unavailable'); };
+    g.reload();
+    g.advance();
+    assert.match(title.text, /RUNNING/);
+    assert.match(detail.text, /HUD ready/);
+    g.die();
+    assert.deepEqual(g.commands, [2]);
+    assert.match(detail.text, /Confirmed portrait 2/);
+});
+
+test('a still-running v2 loop is reported instead of sending competing camera commands', () => {
+    const g = match(['Aaron']);
+    const { detail } = sandboxCheck(g);
+    g.top.__autoSpectate = {};
+    g.die();
+    g.advance(10000);
+    assert.match(detail.text, /Older Auto Spectate detected/);
+    assert.deepEqual(g.commands, []);
+});
+
+test('the transition out of the Hideout reuses the root without a stale camera selection', () => {
+    const g = match(['Aaron'], ['Zoe', 'InParty']);
+    const { detail } = sandboxCheck(g);
+    g.hud.classes.add('connectedToHideout');
+    g.die();
+    assert.deepEqual(g.commands, []);
+    assert.match(detail.text, /Paused during connectedToHideout/);
+    g.respawn();
+    g.hud.classes.delete('connectedToHideout');
+    g.advance();
+    assert.match(detail.text, /HUD ready/);
+    g.die();
+    assert.deepEqual(g.commands, [3]);
 });
