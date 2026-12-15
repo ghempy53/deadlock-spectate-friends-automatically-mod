@@ -15,7 +15,7 @@ If an earlier Sandbox Check showed no panel, **leave Deadlock closed or running 
 The checker reads the search order from `gameinfo.gi`, scans the numbered VPK indexes and relevant loose files in `game/citadel/custom` and `game/citadel/addons`, and checks Auto Spectate against known SHA-256 hashes. It also checks slot 92 for a wrong file or double extension. It does not modify anything, contact a server or inspect the running game.
 
 - **Sandbox Check v2** used the top bar. An earlier provider under `OVERLAP [Top bar]` can explain a missing badge and startup message. A stylesheet alone cannot replace a layout.
-- **Sandbox Check v3** uses `base_hud.vxml_c`. If you see **HOLD**, an unknown build or an unexpected filename, resolve the reported issue before launching. Keep any unrelated VPKs intact.
+- **Sandbox Check v3 and v4** use `base_hud.vxml_c`. If you see **HOLD**, an unknown build or an unexpected filename, resolve the reported issue before launching. Keep any unrelated VPKs intact.
 - The checker lists numbered providers by [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58). This reports disk contents. Only a running game can establish which resources it loaded.
 
 ## Install one version
@@ -27,24 +27,30 @@ The checker reads the search order from `gameinfo.gi`, scans the numbered VPK in
 
 ## Test in Sandbox without friends
 
-With **Sandbox Check v3** installed, enter Hero Sandbox. Look below the top center of the HUD as soon as it appears. No death, live match or full console transcript is needed.
+With **Sandbox Check v4** installed, enter Hero Sandbox and look below the top center of the HUD. You can check startup without dying.
 
 | What you see | What it means |
 | --- | --- |
 | No panel | Stop here. Check the installed hash, search paths and base HUD conflicts. |
-| Amber `V3 / LAYOUT ONLY` persists | The layout appeared but the script hasn't updated the panel. |
-| `V3 / RUNNING` with advancing seconds | The script is updating the display. An additional match clock confirms it read the top bar. |
+| Amber `V4 / LAYOUT ONLY` persists | The layout appeared but the script hasn't updated the panel. |
+| `V4 / RUNNING` with advancing seconds | The script is updating the display. An additional match clock confirms it read the top bar. |
 | `Waiting for…` | The second line identifies the missing panel or state, even if the top bar is absent. |
 | `HUD ready. Local player alive.` | The script found your portrait. |
 
-This checks loading and player detection. Testing party priority and camera switches requires living teammates and a death. Switch back to the standard VPK after testing to remove the panel.
+To check the camera, add a friendly hero bot using Testing Tools, wait for the team portrait count to increase and use **Kill Hero** once. After respawn, read **Last death** under the live status. It stays visible until the next death or a HUD reset.
+
+- **Confirmed** or **Already watching** means the HUD reported the chosen portrait. Check that the camera actually followed it.
+- **Unconfirmed** shows the requested portrait and attempt number. The game may have kept the death camera through respawn.
+- **HUD read failed** includes the step and error type. **Command failed** means dispatch threw an error. For troubleshooting, share that one line and whether the camera moved.
+
+A friendly bot tests teammate selection. Party priority needs a party marker. Switch back to the standard VPK after testing to remove the panel.
 
 ## What to expect
 
 - Party priority uses the game's **InParty** marker. Steam friends outside your current Deadlock party have the same priority as other teammates.
-- Names come from the scoreboard. Sorting ignores case, with tied names ordered left to right on the top bar.
+- Names come from the scoreboard. Sorting ignores case, with tied names ordered left to right on the top bar. Within each group, unnamed portraits come last. An unnamed teammate outside the party needs a populated souls value to qualify.
 - You can switch players manually. A friend respawning won't interrupt a living target. If the team is wiped, the mod waits for someone to come back. It stops when you respawn.
-- Deadlock can keep the death camera for a few seconds. The mod checks for the watched portrait, retries a missed switch and can step through teammates with **Next Player** if it still sees the wrong player.
+- Deadlock's [default death camera](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/DumpSource2/convars.txt#L2314-L2315) lasts four seconds. Without a spectator marker, v4 allows a first request after 0.6 seconds of detected death. The name wait runs at the same time. If the request goes unconfirmed, the mod checks priority again before one retry at or after 4.1 seconds. It can then use **Next Player** if a different watched portrait is visible. The game decides when a switch takes effect.
 
 ## Reading the F7 console
 
@@ -52,7 +58,7 @@ Search the console for `[Auto Spectate]`. The script starts on the base HUD and 
 
 | Message | What it tells you |
 | --- | --- |
-| `Loaded. Diagnostics v3.` | This version of the script started. |
+| `Loaded. Diagnostics v4.` | This version of the script started. |
 | `Waiting for…` | The message identifies the missing HUD panel, local player marker, names or other condition. |
 | `HUD ready. Local player alive.` | The script found your portrait and is watching for a death. |
 | `Living teammates 4. InParty 2.` | Of four available teammates, two have the party marker. Counts exclude you. |
@@ -60,17 +66,17 @@ Search the console for `[Auto Spectate]`. The script starts on the base HUD and 
 | `Confirmed` or `Already watching` | The HUD identifies the chosen player as the current target. |
 | `Could not confirm` | The message explains why the mod stopped retrying. |
 
-The startup line can scroll out of F7 history. Use Sandbox Check to see the current status. For troubleshooting, copy the filtered lines from one death through respawn. The diagnostics use portrait numbers and counts and omit player names and Steam IDs.
+The startup line can scroll out of F7 history. Use Sandbox Check to see the current status. If the panel is unavailable, copy only the filtered lines from one death through respawn. The diagnostics use portrait numbers and counts and omit player names and Steam IDs.
 
 ## Compatibility and testing
 
-Built for [Deadlock client 6913](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). The [base HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/base_hud.xml) contains the game HUD, which [owns the top bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud.xml#L244). A [community playtest on an earlier client](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) found that map loads rebuild the top bar. Version 3 keeps the badge beside the game HUD and discards pending camera actions when the bar changes. Mods that replace the base HUD can still conflict. The simulated HUD tests and package checks pass. **Live match testing is still needed** to confirm party detection and camera switching during respawn.
+Built for [Deadlock client 6913](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). The [base HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/base_hud.xml) contains the game HUD, which [owns the top bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud.xml#L244). A [community playtest on an earlier client](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) found that map loads rebuild the top bar. The mod keeps the badge beside the game HUD and discards pending camera actions when the bar changes. Mods that replace the base HUD can still conflict. The simulated HUD tests and package checks pass. **Live match testing is still needed** to confirm party detection and camera switching during respawn.
 
 For a private match check, join with two friends and another teammate whose name sorts before theirs. Die while all three are alive. Check the first friend's camera, then the second friend's when the first dies, then the other teammate's when both friends are dead. Check that you regain control on respawn. If the camera doesn't change, look for `[Auto Spectate]` in the F7 console.
 
 ## Run the offline tests
 
-Run `node --test` from this directory with Node.js 20 or newer. The tests simulate the HUD, including all 243 combinations of five teammates being alive, dead or disconnected. They also check what gets logged when the HUD loads late or a camera request goes unanswered. No game, party, network access or Modlock installation is needed for these tests.
+Run `node --test` from this directory with Node.js 20 or newer. The tests simulate the HUD, including all 243 combinations of five teammates being alive, dead or disconnected. They also simulate a five-second respawn at every millisecond offset in the 300 ms polling interval, missing name and spectator data, manual changes, ignored requests and recovery after HUD errors. The mock supplies the clock, HUD states and command responses. No game, party, network access or Modlock installation is needed for these tests.
 
 Run `python3 tests/test_install_check.py -v` with Windows PowerShell or PowerShell 7 available to test the checker against temporary game folders and packaged VPKs. These tests verify that the checker leaves files unchanged.
 

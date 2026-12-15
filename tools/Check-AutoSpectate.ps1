@@ -6,6 +6,8 @@
     $ErrorActionPreference = 'Stop'
     $slot = 'pak92_dir.vpk'
     $known = @{
+        '241a34389746e445b2c064850aa456239dae506ff5dafaf4631c5c6cfaf5397b' = 'Sandbox Check v4'
+        'f7dc55f01c31a758d3cbbf2a9a22662b408ecb1209126c745d39715f67bb29be' = 'Standard v4'
         '0d523fc9fc64410718927fb34d2bfa86a4b04ff1206b01d13c35137bcfa1d6df' = 'Sandbox Check v3'
         '28639642c2e8ce95c16b08c16bdfe99a523130b3edb3bc43df18fabe4935d23a' = 'Standard v3'
         'af11651da9f2518e05393ae1fb3babc032c39804bc351c34f71f513d2d4a90c4' = 'Sandbox Check v2'
@@ -117,7 +119,7 @@
                     if (!$variant) {
                         $variant = 'Unknown build'
                         if ($enabled) { $unknown += $id }
-                    } elseif ($variant -like '* v3' -and $enabled) {
+                    } elseif ($variant -match ' v[34]$' -and $enabled) {
                         $verifiedRoots += $id
                     }
                     "$id = $variant ($($file.Length) bytes, SHA256 $($hash.Substring(0,12)))"
@@ -149,7 +151,7 @@
     $baseMods = @($owners['Base HUD'] | Where-Object { $_ -and $_.Id -notin $verifiedRoots })
     if ($unknown.Count) { "HOLD. Identify before replacing = $($unknown -join ', ')" }
     if ($baseMods.Count -or $loose['Base HUD']) {
-        'HOLD v3. Another file provides the base HUD.'
+        'HOLD. Another file provides the base HUD.'
     } elseif ($failed -or $scripts.Count -gt 1 -or $loose['Root script'] -or $loose['Original script']) {
         'HOLD. Resolve unreadable files or extra scripts first.'
     } elseif (!$unknown.Count -and $copies.Count -eq 1) {

@@ -59,11 +59,13 @@ def add_indicator(layout):
         raise ValueError("Cannot locate the HUD for the Sandbox Check panel")
     indicator = """
         <Panel id="ASCheck" hittest="false" hittestchildren="false"
-            style="horizontal-align: center; vertical-align: top; margin-top: 172px; width: 478px; height: 66px; background-color: #131D24F5; border: 1px solid #566969; border-radius: 6px; z-index: 300;">
-            <Label id="ASCheckTitle" hittest="false" text="AUTO SPECTATE   /   V3   /   LAYOUT ONLY"
+            style="horizontal-align: center; vertical-align: top; margin-top: 172px; width: 478px; height: fit-children; padding-bottom: 8px; background-color: #131D24F5; border: 1px solid #566969; border-radius: 6px; z-index: 300;">
+            <Label id="ASCheckTitle" hittest="false" text="AUTO SPECTATE   /   V4   /   LAYOUT ONLY"
                 style="horizontal-align: center; margin-top: 8px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 17px; font-weight: bold; color: #FFCB7C;" />
             <Label id="ASCheckDetail" hittest="false" text="Waiting for the script to update this panel"
                 style="horizontal-align: center; margin-top: 34px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 16px; color: #EDF3F3;" />
+            <Label id="ASCheckResult" hittest="false"
+                style="visibility: collapse; horizontal-align: center; margin-top: 60px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 16px; color: #FFCB7C;" />
         </Panel>
     """
     return layout.replace(anchor, anchor + indicator)
