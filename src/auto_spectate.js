@@ -6,7 +6,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v5.');
+    log('Loaded. Diagnostics v6.');
     const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
@@ -148,6 +148,10 @@
         const container = gameplay && gameplay.FindChild('spectate_container');
         const spec = container && container.FindChild('spectate_bar');
         if (!spec || !spec.BHasClass('spectatingUnit')) return null;
+        // The collapsed bar can retain the last name until the new camera loads.
+        // A custom HUD may show the bar without putting spec_mode on an ancestor.
+        if (spec.visible === false || spec.actuallayoutheight === 0) return null;
+        if (!hudClass(['spec_mode']) && !(spec.visible && spec.actuallayoutheight > 0)) return null;
         const target = spec.FindChildTraverse('spectate_target') || spec;
         const name = nameOf(childWithClass(target, 'playerName'));
         if (!name) return null;
@@ -364,7 +368,7 @@
         const title = box.FindChild('ASCheckTitle');
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
-        title.text = 'AUTO SPECTATE   /   V5   /   RUNNING   /   ' + seconds + 's' + gameClock();
+        title.text = 'AUTO SPECTATE   /   V6   /   RUNNING   /   ' + seconds + 's' + gameClock();
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
