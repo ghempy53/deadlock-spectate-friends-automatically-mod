@@ -6,7 +6,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v4.');
+    log('Loaded. Diagnostics v5.');
     const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
@@ -95,12 +95,8 @@
 
     function compareNames(a, b) {
         if (!a.name || !b.name) return Number(!a.name) - Number(!b.name);
-        try {
-            return a.name.localeCompare(b.name);
-        } catch (error) {
-            optionalFailure('locale comparison', error);
-            return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-        }
+        // Panorama can throw RangeError in localeCompare even with no locale.
+        return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
     }
 
     function populated(player) {
@@ -177,25 +173,12 @@
         if (!card) session.result = '';
     }
 
-    function sendCommand(command, detail, slot) {
-        status('Requesting ' + command + ' (' + detail + ').');
-        try {
-            $.DispatchEvent('CitadelConCommand', command);
-            session.result = 'Portrait ' + slot + ' unconfirmed (' + detail + ').';
-        } catch (_) {
-            session.result = 'Command failed for portrait ' + slot + '.';
-            log('CitadelConCommand failed for ' + command + '.');
-        }
-    }
-
     function update(cards, local) {
         const now = Date.now();
-        // The stock death camera may keep control for four seconds even
-        // after the HUD has switched to spectator mode.
         if (!session || session.local !== local) {
             status('Local death detected.');
             lastResult = '';
-            session = { local, earlyAt: now + 600, cameraReadyBy: now + 4100,
+            session = { local, startedAt: now,
                 following: null, request: null, result: '', warnings: {} };
         }
         stage = 'living teammates';
@@ -224,7 +207,7 @@
         const pending = session.request;
         // The first watched marker can be Deadlock's default camera. A
         // change between two living portraits before our retry is a choice.
-        if (pending && !pending.steps && watched && watched !== pending.target) {
+        if (pending && watched && watched !== pending.target) {
             if (pending.baseline && pending.baseline !== watched && living.indexOf(pending.baseline) >= 0) {
                 status('Camera changed to another living teammate. Following that choice.');
                 session.result = lastStatus;
@@ -241,26 +224,17 @@
             }
             return;
         }
-        // Some Sandbox deaths never expose spec_mode. Overlap the name
-        // grace period with that wait, reserving one retry for the kill cam.
-        stage = 'spectator mode';
-        if (!watched && now < session.earlyAt && !hudClass(['spec_mode'])) {
-            return status('Waiting for spectator mode after death.');
-        }
-
-        // Count ALL portraits from the left, including our own and dead slots.
-        // Street Brawl can display the row in reverse child order.
+        // Positions are only for tie-breaking and diagnostics. Hero Sandbox
+        // can display the portraits in reverse child order.
         stage = 'portrait order';
         cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
-        // A party member or name can appear during the long camera delay.
-        // Re-rank once before the retry, keeping the original attempt budget.
-        const retry = pending && pending.attempts === 1 && now >= pending.nextAt && watched !== pending.target;
-        if (!pending || retry) {
+        // Keep priority current while waiting for the button and before a retry.
+        if (!pending || (pending.attempts < 2 && now >= pending.nextAt && watched !== pending.target)) {
             const best = choose(cards.filter(card => living.indexOf(card) >= 0), now);
             if (!best) return status('Waiting for player names.');
             if (!pending || pending.target !== best.card) {
-                session.request = { target: best.card, baseline: watched, attempts: retry ? 1 : 0,
-                    steps: 0, nextAt: 0 };
+                session.request = { target: best.card, baseline: watched,
+                    attempts: pending ? pending.attempts : 0, nextAt: 0 };
                 log('Chose ' + (best.party ? 'party member' : 'teammate') +
                     ' in portrait ' + (cards.indexOf(best.card) + 1) + '.');
             }
@@ -276,26 +250,35 @@
             return follow(watched);
         }
         if (now < request.nextAt) return;
-        if (slot < 1 || slot > 6) return status('Skipping invalid allied portrait ' + slot + '.');
-        if (request.attempts < 2) {
-            // Use only numeric positions. Never interpolate a player's name into a command.
-            request.attempts++;
-            request.nextAt = Math.max(now + 750, session.cameraReadyBy);
-            sendCommand('citadel_spectate_topbar_player ' + slot, 'attempt ' + request.attempts + '/2', slot);
-        } else if ((watched || request.steps > 0) && request.steps < cards.length &&
-                watched !== request.lastStep) {
-            // Some clients only accept Next Player during respawn. Check the
-            // result of each step and stop after at most one trip around the team.
-            // The Patron can occupy one step without a player portrait.
-            request.lastStep = watched;
-            request.steps++;
-            request.nextAt = now + 500;
-            sendCommand('spec_next', 'step ' + request.steps + '/' + cards.length + ', target ' + slot, slot);
-        } else {
-            const reason = !watched ? 'No watched portrait detected.' :
-                watched === request.lastStep ? 'Next Player did not move.' : 'Reached the step limit.';
+        if (request.attempts >= 2) {
+            const reason = watched ? 'Another portrait is selected.' : 'No watched portrait detected.';
             status('Could not confirm portrait ' + slot + '. ' + reason + ' Stopping retries.');
-            follow(watched || request.target, !!watched);
+            return follow(watched || request.target, !!watched);
+        }
+
+        // Each portrait owns a button with the same ID. Resolve it on the
+        // selected ally again on every attempt, never on the whole top bar.
+        stage = 'spectate button';
+        const button = request.target.FindChild('SpectatePlayerButtonPanel');
+        if (!button || !button.IsValid()) return status('Missing button on portrait ' + slot + '.');
+        // The stock HUD reveals the button in spec_mode. Also accept a
+        // visibly laid out button if a HUD exposes it without that class.
+        if (!hudClass(['spec_mode']) && !(button.visible && button.actuallayoutheight > 0)) {
+            return status('Waiting for spectator mode.');
+        }
+        if (button.visible === false || button.enabled === false || button.actuallayoutheight === 0) {
+            return status('Button unavailable on portrait ' + slot + '.');
+        }
+        request.attempts++;
+        request.nextAt = now + 1000;
+        const detail = 'portrait ' + slot + ' (attempt ' + request.attempts + '/2).';
+        status('Activating ' + detail);
+        try {
+            $.DispatchEvent('Activated', button, 'mouse');
+            session.result = 'Unconfirmed ' + detail;
+        } catch (error) {
+            session.result = 'Activation failed on ' + detail;
+            log(failure('Activation failed', error) + ' on ' + detail);
         }
     }
 
@@ -343,7 +326,8 @@
         }
         if (!local.BHasClass('Dead')) {
             if (session) {
-                lastResult = 'Last death / ' + (hudError || session.result || lastStatus);
+                const elapsed = ((Date.now() - session.startedAt) / 1000).toFixed(1);
+                lastResult = 'Last death / ' + elapsed + 's / ' + (hudError || session.result || lastStatus);
                 log('Local player respawned. Stopped spectating.');
             }
             session = null;
@@ -380,7 +364,7 @@
         const title = box.FindChild('ASCheckTitle');
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
-        title.text = 'AUTO SPECTATE   /   V4   /   RUNNING   /   ' + seconds + 's' + gameClock();
+        title.text = 'AUTO SPECTATE   /   V5   /   RUNNING   /   ' + seconds + 's' + gameClock();
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');

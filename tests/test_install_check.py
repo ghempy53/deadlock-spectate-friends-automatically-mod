@@ -61,7 +61,7 @@ class InstallCheck(unittest.TestCase):
         (self.custom / "pak77_dir.vpk").write_bytes(vpk(TOP))
         (self.addons / "pak01_dir.vpk").write_bytes(vpk("panorama/styles/citadel_hud_top_bar.vcss_c"))
         out = self.scan()
-        self.assertIn("addons/pak92_dir.vpk = Sandbox Check v4", out)
+        self.assertIn("addons/pak92_dir.vpk = Sandbox Check v5", out)
         self.assertIn("Found [Top bar] = custom/pak77_dir.vpk", out)
         self.assertIn("Found [Top bar CSS]", out)
         self.assertNotIn("OVERLAP", out)
@@ -85,7 +85,7 @@ class InstallCheck(unittest.TestCase):
     def test_standard_has_no_badge(self):
         self.target.write_bytes(STANDARD)
         out = self.scan()
-        self.assertIn("Standard v4", out)
+        self.assertIn("Standard v5", out)
         self.assertIn("No verified Sandbox Check", out)
 
     def test_double_extension_and_truncated_index(self):
