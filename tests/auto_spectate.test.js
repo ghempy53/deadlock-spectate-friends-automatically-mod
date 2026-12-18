@@ -499,7 +499,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v6.',
+        '[Auto Spectate] Loaded. Diagnostics v7.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
@@ -535,6 +535,40 @@ test('startup identifies missing HUD panels, empty portraits and missing local p
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 2.'
     ]);
     assert.deepEqual(g.commands, []);
+});
+
+test('standard F7 records the starting portrait and one outcome per death without a panel', () => {
+    const g = match(['private teammate'], ['private friend', 'InParty']);
+    const summaries = () => g.messages.filter(m => m.startsWith('[Auto Spectate] Last death /'));
+    g.watch(g.cards[1]);
+    g.die();
+    g.advance(5000);
+    assert.deepEqual(summaries(), []);
+    g.respawn();
+    g.advance(60000);
+    assert.equal(summaries().length, 1);
+    assert.match(summaries()[0], /Last death \/ \d+\.\ds \/ Confirmed portrait 3 via SpectatorTarget\./);
+    g.watch(g.cards[2]);
+    g.die();
+    g.respawn();
+    assert.equal(summaries().length, 2);
+    assert.match(summaries()[1], /Already watching portrait 3 via SpectatorTarget\./);
+    const before = g.messages.filter(m => m.includes('Before activation /'));
+    assert.deepEqual(before, ['[Auto Spectate] Before activation / 0.0s / Watching portrait 2.']);
+    assert.deepEqual(g.commands, [3]);
+    assert.equal(g.root.FindChild('ASCheck'), null);
+    assert.doesNotMatch(g.messages.join('\n'), /private/);
+});
+
+test('an interrupted death never produces a respawn summary', () => {
+    const g = match(['Amy']);
+    g.die();
+    g.hud.classes.add('GameStatePostGame');
+    g.advance();
+    g.respawn();
+    g.hud.classes.delete('GameStatePostGame');
+    g.advance();
+    assert.doesNotMatch(g.messages.join('\n'), /Last death|respawned/);
 });
 
 test('a wipe and respawn emit transitions once even after long waits', () => {
@@ -803,6 +837,7 @@ test('a whole death without any clickable portrait reports the wait after respaw
     g.respawn();
     assert.deepEqual(g.activations, []);
     assert.match(result.text, /Last death.+[0-9]s.+Waiting for spectator mode/);
+    assert.ok(g.messages.includes('[Auto Spectate] ' + result.text));
 });
 
 test('respawning before the early request leaves the camera alone', () => {
@@ -825,6 +860,8 @@ test('two short deaths survive absent class search and distinguish a request fro
     g.respawn();
     assert.deepEqual(g.commands, [3, 3]);
     assert.match(result.text, /Last death.+unconfirmed portrait 3.+attempt 2\/2/i);
+    assert.ok(g.messages.includes('[Auto Spectate] ' + result.text));
+    assert.equal(g.messages.filter(m => /Before activation .*No watched portrait detected/.test(m)).length, 2);
     assert.equal(result.style.visibility, 'visible');
     g.confirm = true;
     g.die();
@@ -834,6 +871,7 @@ test('two short deaths survive absent class search and distinguish a request fro
     g.advance(10000);
     assert.deepEqual(g.commands, [3, 3, 3]);
     assert.match(result.text, /Last death.+confirmed portrait 3/i);
+    assert.ok(g.messages.includes('[Auto Spectate] ' + result.text));
     assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|Dummy|Amy/);
     g.hud.classes.add('connectedToHideout');
     g.advance();
@@ -864,7 +902,8 @@ test('a failed eligibility check stops requests and survives respawn without exp
     g.respawn();
     assert.match(detail.text, /HUD ready/);
     assert.match(result.text, /Last death.+living teammates.+TypeError/);
-    assert.equal(g.messages.filter(m => m.includes('HUD read failed')).length, 1);
+    assert.equal(g.messages.filter(m => m.startsWith('[Auto Spectate] HUD read failed')).length, 1);
+    assert.ok(g.messages.includes('[Auto Spectate] ' + result.text));
     assert.equal(g.messages.filter(m => m.includes('HUD polling recovered')).length, 1);
     assert.deepEqual(g.commands, []);
     assert.doesNotMatch(g.messages.join('\n') + result.text, /Private Ally/);

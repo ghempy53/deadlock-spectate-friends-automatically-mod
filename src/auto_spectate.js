@@ -6,7 +6,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v6.');
+    log('Loaded. Diagnostics v7.');
     const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
@@ -177,6 +177,10 @@
         if (!card) session.result = '';
     }
 
+    function sinceDeath(now) {
+        return ((now - session.startedAt) / 1000).toFixed(1) + 's';
+    }
+
     function update(cards, local) {
         const now = Date.now();
         if (!session || session.local !== local) {
@@ -276,6 +280,8 @@
         request.attempts++;
         request.nextAt = now + 1000;
         const detail = 'portrait ' + slot + ' (attempt ' + request.attempts + '/2).';
+        log('Before activation / ' + sinceDeath(now) + ' / ' +
+            (watched ? 'Watching portrait ' + (cards.indexOf(watched) + 1) + '.' : 'No watched portrait detected.'));
         status('Activating ' + detail);
         try {
             $.DispatchEvent('Activated', button, 'mouse');
@@ -330,8 +336,8 @@
         }
         if (!local.BHasClass('Dead')) {
             if (session) {
-                const elapsed = ((Date.now() - session.startedAt) / 1000).toFixed(1);
-                lastResult = 'Last death / ' + elapsed + 's / ' + (hudError || session.result || lastStatus);
+                lastResult = 'Last death / ' + sinceDeath(Date.now()) + ' / ' + (hudError || session.result || lastStatus);
+                log(lastResult);
                 log('Local player respawned. Stopped spectating.');
             }
             session = null;
@@ -368,7 +374,7 @@
         const title = box.FindChild('ASCheckTitle');
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
-        title.text = 'AUTO SPECTATE   /   V6   /   RUNNING   /   ' + seconds + 's' + gameClock();
+        title.text = 'AUTO SPECTATE   /   V7   /   RUNNING   /   ' + seconds + 's' + gameClock();
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
