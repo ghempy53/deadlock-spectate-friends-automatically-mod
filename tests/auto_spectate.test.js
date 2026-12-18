@@ -127,7 +127,174 @@ function match(...allies) {
     return game;
 }
 
-test('cycles through living party members by name, then living teammates by name', () => {
+function scores(card, kills, souls) {
+    const names = card.FindChild('PlayerNameNWContainer').children[0];
+    const kda = new Panel(names, 'KDAContainer');
+    kda.visible = false; // The labels can be populated with Tab closed.
+    const stats = new Panel(kda, '', 'Panel', 'KDAStats');
+    const killLabel = new Panel(stats, '', 'Label', 'PlayerStat', 'kills');
+    killLabel.text = kills;
+    new Panel(stats, '', 'Label', 'PlayerStat', 'deaths').text = '33';
+    const hero = new Panel(card, 'HeroContents');
+    const soulLabel = new Panel(hero, 'SoulsValue', 'Label');
+    soulLabel.text = souls;
+    return { killLabel, soulLabel };
+}
+
+test('prefers total kills over souls, streaks and alphabetical position with Tab closed', () => {
+    const g = match(['Amy'], ['Zoe'], ['Bob', 'Dead'], ['Cal', 'Disconnected']);
+    new Panel(g.cards[1], '', 'Label', 'KillStreakNum').text = '25';
+    scores(g.cards[1], '9', '35k');
+    scores(g.cards[2], '10', '21,500');
+    for (const card of [g.cards[0], g.enemies[0], g.cards[3], g.cards[4]]) scores(card, '40', '50k');
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+    assert.ok(g.messages.includes('[Auto Spectate] Ranked by kills. Kills 10. Souls 21500.'));
+    assert.ok(!g.hud.BHasClass('wants_scoreboard'));
+});
+
+test('breaks a kill tie using only the tied leaders’ souls, including zero kills', () => {
+    for (const [low, high] of [['950', '1k'], ['12,400', '12.5K'], ['12.345', '12,4k'],
+        ['9.9k', '10\u202f100'], ['10 100', '10<span class="demote">.2k</span>']]) {
+        const g = match(['Amy'], ['Zoe']);
+        scores(g.cards[1], '0', low);
+        scores(g.cards[2], '0', high);
+        g.die();
+        assert.deepEqual(g.commands, [3], high);
+        assert.match(g.messages.join('\n'), /Ranked by souls\. Kills 0\./);
+    }
+    const g = match(['Amy'], ['Bob'], ['Zoe']);
+    scores(g.cards[1], '1', undefined);
+    scores(g.cards[2], '3', '15k');
+    scores(g.cards[3], '3', '17k');
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+});
+
+test('uses comparable souls for incomplete kills and names for a final tie', () => {
+    const g = match(['Bob'], ['amy'], ['Zoe']);
+    scores(g.cards[1], '7', '9k');
+    const amy = scores(g.cards[2], '1', '9,000');
+    scores(g.cards[3], '{i:kills}', '11k');
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+    amy.killLabel.text = '7';
+    g.cards[3].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [4, 3]);
+});
+
+test('uses kills alone when souls are missing and souls alone without a KDA row', () => {
+    const g = match(['Amy'], ['Zoe']);
+    scores(g.cards[1], '2', '{s:gold}');
+    const z = scores(g.cards[2], '8', '');
+    Object.defineProperty(z.soulLabel, 'text', { get() { throw new TypeError('private'); } });
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+    assert.match(g.messages.join('\n'), /Ranked by kills\. Kills 8\. Souls unavailable\./);
+    assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|private/);
+
+    const h = match(['Amy'], ['Zoe']);
+    new Panel(h.cards[1], 'SoulsValue', 'Label').text = '995';
+    new Panel(h.cards[2], 'SoulsValue', 'Label').text = '1,015';
+    h.die();
+    assert.deepEqual(h.commands, [3]);
+    assert.match(h.messages.join('\n'), /Ranked by souls\. Kills unavailable\. Souls 1015\./);
+});
+
+test('an empty slot cannot suppress the kill leader, even with a placeholder score', () => {
+    const g = match(['{s:player_name}'], ['Amy'], ['Zoe']);
+    scores(g.cards[1], '99', '{s:gold}');
+    scores(g.cards[2], '3', '23k');
+    scores(g.cards[3], '4', '15k');
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+});
+
+test('unreadable or malformed scores never become zero or leak into F7', () => {
+    const g = match(['Amy'], ['Zoe']);
+    const a = scores(g.cards[1], 'private 100', '40k');
+    scores(g.cards[2], '0', '12k');
+    Object.defineProperty(a.killLabel, 'text', { get() { throw new Error('private details'); } });
+    g.die();
+    assert.deepEqual(g.commands, [2]);
+    assert.match(g.messages.join('\n'), /Ranked by souls\. Kills unavailable\./);
+    assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|private/);
+
+    const h = match(['Zoe'], ['Amy']);
+    scores(h.cards[1], '19 kills', '40k forged');
+    scores(h.cards[2], '{i:kills}', '{s:gold}');
+    h.die();
+    assert.deepEqual(h.commands, [3]);
+    assert.doesNotMatch(h.messages.join('\n'), /forged|HUD read failed/);
+});
+
+test('ranks friends by kills before any teammate, then respects a manual choice', () => {
+    const g = match(['Amy'], ['Zoe'], ['Sean', 'InParty'], ['Kai', 'InParty']);
+    const a = scores(g.cards[1], '3', '29k');
+    scores(g.cards[2], '8', '15k');
+    scores(g.cards[3], '7', '21k');
+    scores(g.cards[4], '1', '39k');
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+    g.cards[3].classes.add('Dead');
+    g.advance();
+    g.cards[4].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [4, 5, 3]);
+    a.killLabel.text = '9';
+    g.advance(3000);
+    assert.deepEqual(g.commands, [4, 5, 3]);
+    g.watch(g.cards[1]);
+    a.killLabel.text = '3';
+    g.advance(3000);
+    assert.deepEqual(g.commands, [4, 5, 3]);
+    g.cards[1].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [4, 5, 3, 3]);
+});
+
+test('breaks a party kill tie by souls, then rechecks scores when that friend dies', () => {
+    const g = match(['Amy', 'InParty'], ['Ben', 'InParty'], ['Zoe', 'InParty'], ['Cal']);
+    scores(g.cards[1], '9', '18k');
+    const ben = scores(g.cards[2], '7', '39k');
+    scores(g.cards[3], '9', '21k');
+    scores(g.cards[4], '20', '55k');
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+    assert.ok(g.messages.includes('[Auto Spectate] Ranked by souls. Kills 9. Souls 21000.'));
+    ben.killLabel.text = '11';
+    g.advance(3000);
+    assert.deepEqual(g.commands, [4]);
+    g.cards[3].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [4, 3]);
+});
+
+test('missing party kills fall back to party souls without consulting outsiders', () => {
+    const g = match(['Amy', 'InParty'], ['Zoe', 'InParty'], ['Ben']);
+    scores(g.cards[1], undefined, '10k');
+    scores(g.cards[2], undefined, '13k');
+    scores(g.cards[3], '20', '35k');
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+});
+
+test('uses the latest scores at spectator entry without delaying the first click', () => {
+    const g = match(['Amy'], ['Zoe']);
+    scores(g.cards[1], '8', '24k');
+    const z = scores(g.cards[2], '7', '18k');
+    g.frameMs = 8;
+    g.cards[0].classes.add('Dead');
+    g.advance(3900);
+    z.killLabel.text = '9';
+    g.hud.classes.add('spec_mode');
+    g.advance(8);
+    assert.deepEqual(g.commands, [3]);
+    assert.equal(g.messages.filter(m => m.includes('Ranked by')).length, 2);
+});
+
+test('cycles through living party members by name, then uses names when scores are missing', () => {
     const g = match(['Aaron'], ['Zoe', 'InParty'], ['Bella'], ['mia', 'InParty'], ['Amy', 'InParty', 'Dead']);
     g.die();
     assert.deepEqual(g.commands, [5]);
@@ -499,7 +666,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v8.',
+        '[Auto Spectate] Loaded. Diagnostics v9.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);

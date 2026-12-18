@@ -6,7 +6,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v8.');
+    log('Loaded. Diagnostics v9.');
     const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
@@ -99,15 +99,35 @@
         return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
     }
 
-    function populated(player) {
-        if (player.name || player.party) return true;
+    function readKills(card) {
         try {
-            const souls = player.card.FindChildTraverse('SoulsValue');
-            const value = souls && souls.text;
-            return typeof value === 'string' && /[0-9]/.test(value);
+            // The KDA row can be collapsed with Tab closed. KillStreakNum
+            // is a different counter on the same portrait.
+            const row = childWithClass(card.FindChildTraverse('KDAContainer'), 'KDAStats');
+            const label = childWithClass(row, 'kills');
+            const text = label && label.text;
+            return typeof text === 'string' && /^\s*\d+\s*$/.test(text) ? Number(text) : null;
         } catch (error) {
-            optionalFailure('portrait value', error);
-            return false;
+            optionalFailure('kills', error);
+            return null;
+        }
+    }
+
+    function readSouls(card) {
+        try {
+            const label = card.FindChildTraverse('SoulsValue');
+            const raw = label && label.text;
+            if (typeof raw !== 'string') return null;
+            // The gold label supports inline styling and abbreviated amounts.
+            const value = raw.replace(/<[^>]*>/g, '').trim();
+            const compact = /^(\d+(?:[.,]\d{1,3})?)\s*k$/i.exec(value);
+            if (compact) return Math.round(Number(compact[1].replace(',', '.')) * 1000);
+            if (/^\d+$/.test(value)) return Number(value);
+            if (/^\d{1,3}([.,\s])\d{3}(?:\1\d{3})*$/.test(value)) return Number(value.replace(/\D/g, ''));
+            return null;
+        } catch (error) {
+            optionalFailure('souls', error);
+            return null;
         }
     }
 
@@ -126,17 +146,35 @@
             return { card, party, name };
         });
         const party = players.filter(p => p.party);
-        const pool = party.length ? party : players;
+        const group = party.length ? party : players;
         // A card can appear before its name. Give names a few frames to
         // populate, keeping a party member ahead of every non-party player.
-        if (now < session.namesReadyBy && pool.some(p => !p.name)) return null;
-        stage = 'name order';
-        // Prefer named players. For an unnamed non-party card, require a
-        // populated stock value so an empty placeholder cannot win.
-        const best = pool.sort(compareNames).find(populated);
+        if (now < session.namesReadyBy && group.some(p => !p.name)) return null;
+        stage = 'teammate ranking';
+        for (const player of group) {
+            player.kills = readKills(player.card);
+            player.souls = readSouls(player.card);
+        }
+        const eligible = group.filter(p => p.party || p.name || p.souls !== null);
+        let leaders = eligible;
+        let reason = 'name';
+        // Compare each stat across the remaining contenders. A missing value
+        // is unknown, and a real zero is a valid score.
+        for (const key of ['kills', 'souls']) {
+            if (leaders.length < 2) break;
+            if (leaders.some(p => p[key] === null)) continue;
+            const highest = Math.max(...leaders.map(p => p[key]));
+            leaders = leaders.filter(p => p[key] === highest);
+            if (leaders.length === 1) reason = key;
+        }
+        const best = leaders.sort(compareNames)[0];
         if (!best) return null;
         if (!session.request || session.request.target !== best.card) {
             log('Living teammates ' + living.length + '. InParty ' + party.length + '.');
+            if (eligible.length > 1) {
+                log('Ranked by ' + reason + '. Kills ' + (best.kills === null ? 'unavailable' : best.kills) +
+                    '. Souls ' + (best.souls === null ? 'unavailable' : best.souls) + '.');
+            }
         }
         return best;
     }
@@ -374,7 +412,7 @@
         const title = box.FindChild('ASCheckTitle');
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
-        title.text = 'AUTO SPECTATE   /   V8   /   RUNNING   /   ' + seconds + 's' + gameClock();
+        title.text = 'AUTO SPECTATE   /   V9   /   RUNNING   /   ' + seconds + 's' + gameClock();
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
