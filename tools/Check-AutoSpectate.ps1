@@ -6,6 +6,8 @@
     $ErrorActionPreference = 'Stop'
     $slot = 'pak92_dir.vpk'
     $known = @{
+        '1de8d0242ab52f40cff68db30bbe655ac32a529d9116848fbb314a60c860c6a8' = 'Sandbox Check v7'
+        'cbc283c92b3846ac4d973b2d3430b35924da7277ddacc87054125fb948cd0fc1' = 'Standard v7'
         'f3d74cb9bb2bb7b541d3302e01c7153b522cc6ad74cdf36b584bb16674939d41' = 'Sandbox Check v6'
         '127af81764ef20b85688aec3bdae04c10b95d542ff859d530fb064c516db4945' = 'Standard v6'
         'ab3e149e1cfdb71526a50a566590519f7ec21d0bfa84ae45fb276924f289167c' = 'Sandbox Check v5'
@@ -123,7 +125,7 @@
                     if (!$variant) {
                         $variant = 'Unknown build'
                         if ($enabled) { $unknown += $id }
-                    } elseif ($variant -match ' v[3456]$' -and $enabled) {
+                    } elseif ($variant -match ' v[3-7]$' -and $enabled) {
                         $verifiedRoots += $id
                     }
                     "$id = $variant ($($file.Length) bytes, SHA256 $($hash.Substring(0,12)))"
