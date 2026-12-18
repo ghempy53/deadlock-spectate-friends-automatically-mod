@@ -4,9 +4,11 @@
 
 **Use only `auto-spectate.vpk` for normal play.** It logs to F7 automatically without adding anything to the HUD. Sandbox Check is an optional alternative that shows a status panel. Enable only one VPK at a time.
 
-When you die, the mod activates the portrait of the first living member of your party in alphabetical order. If no party member is alive, it selects the first living teammate alphabetically. When the person you're watching dies or disconnects, the mod checks your party again before choosing another teammate.
+In a standard match, Auto Spectate follows **your lane partner before 10:00**. It pairs allied portraits from left to right (1–2, 3–4, 5–6). Before 1:00 it uses the current positions. At 1:00 it remembers your partner, even if the portraits move later.
 
-For example, if you queue with **Zoe** and **Mia** and your other teammates are **Alex**, **Ben** and **Lily**, the order is **Mia → Zoe → Alex → Ben → Lily**. Anyone dead or disconnected is skipped.
+If your partner is unavailable, from 10:00 onward, or in modes like Street Brawl, the mod picks **living party members first**, then other living teammates. In either group, **most kills** wins and **most souls** breaks a tie. If the player you're watching dies or disconnects, it chooses again.
+
+You can always switch manually. Before 10:00 the mod returns from an automatic fallback to your partner when they become available. A manual choice stays yours while that player is alive.
 
 ## Check an existing manual install
 
@@ -15,7 +17,7 @@ If an earlier Sandbox Check showed no panel, **leave Deadlock closed or running 
 The checker reads the search order from `gameinfo.gi`, scans the numbered VPK indexes and relevant loose files in `game/citadel/custom` and `game/citadel/addons`, and checks Auto Spectate against known SHA-256 hashes. It also checks slot 92 for a wrong file or double extension. It does not modify anything, contact a server or inspect the running game.
 
 - **Sandbox Check v2** used the top bar. An earlier provider under `OVERLAP [Top bar]` can explain a missing badge and startup message. A stylesheet alone cannot replace a layout.
-- **Sandbox Check v3–v8** use `base_hud.vxml_c`. If you see **HOLD**, an unknown build or an unexpected filename, resolve the reported issue before launching. Keep any unrelated VPKs intact.
+- **Sandbox Check v3–v9** use `base_hud.vxml_c`. If you see **HOLD**, an unknown build or an unexpected filename, resolve the reported issue before launching. Keep any unrelated VPKs intact.
 - The checker lists numbered providers by [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58). This reports disk contents. Only a running game can establish which resources it loaded.
 
 ## Install one version
@@ -27,13 +29,13 @@ The checker reads the search order from `gameinfo.gi`, scans the numbered VPK in
 
 ## Test in Sandbox without friends
 
-With **Sandbox Check v8** installed, enter Hero Sandbox and look below the top center of the HUD. You can check startup without dying.
+With **Sandbox Check v9** installed, enter Hero Sandbox and look below the top center of the HUD. You can check startup without dying.
 
 | What you see | What it means |
 | --- | --- |
 | No panel | Stop here. Check the installed hash, search paths and base HUD conflicts. |
-| Amber `V8 / LAYOUT ONLY` persists | The layout appeared but the script hasn't updated the panel. |
-| `V8 / RUNNING` with advancing seconds | The script is updating the display. An additional match clock confirms it read the top bar. |
+| Amber `V9 / LAYOUT ONLY` persists | The layout appeared but the script hasn't updated the panel. |
+| `V9 / RUNNING` with advancing seconds | The script is updating the display. An additional match clock confirms it read the top bar. |
 | `Waiting for…` | The second line identifies the missing panel or state, even if the top bar is absent. |
 | `HUD ready. Local player alive.` | The script found your portrait. |
 
@@ -48,8 +50,11 @@ A friendly bot tests teammate selection. Party priority needs a party marker. Sw
 ## What to expect
 
 - Party priority uses the game's **InParty** marker. Steam friends outside your current Deadlock party have the same priority as other teammates.
-- Names come from the scoreboard. Sorting ignores case, with tied names ordered left to right on the top bar. Within each group, unnamed portraits come last. An unnamed teammate outside the party needs a populated souls value to qualify.
-- You can switch players manually. A friend respawning won't interrupt a living target. If the team is wiped, the mod waits for someone to come back. It stops when you respawn.
+- If anyone in the comparison has an unreadable kill count, the mod compares souls instead. If the remaining players are tied or their souls are unavailable, the camera stays on a tied leader if possible. Otherwise it picks the leftmost tied portrait. Names never affect ranking.
+- To skip empty slots, the mod requires a party marker, a player name or a numeric souls value.
+- Changes to kills or souls never interrupt a living target. The mod reads the top bar without opening the scoreboard. Abbreviated souls totals can produce ties.
+- The mod uses the [match clock](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar.xml#L10-L13) and the [allied portrait row](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L368-L386). If the HUD loads late, it saves the first clear six-player pairing after 1:00. Until it can identify a partner it uses party and score priority. At 10:00 those rules apply to the next selection.
+- If the team is wiped, the mod waits for someone to come back. It stops when you respawn.
 - The mod sends a [Panorama mouse activation](https://github.com/UnExploration/deadlock-ai-mod-kit/blob/7979fd937b268aeac51b7f9fbbb393cbfb81cfbe/docs/11-panorama-api.md#L63) to the selected ally's [spectate button](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L122) when available. It checks the HUD for confirmation and retries once after a second if needed. It never moves the cursor, opens the scoreboard or sends a console command.
 
 ## Reading the F7 console
@@ -58,11 +63,14 @@ After the match, open F7 and search for `[Auto Spectate]`. Both versions record 
 
 | Message | What it tells you |
 | --- | --- |
-| `Loaded. Diagnostics v8.` | This version of the script started. |
-| `Waiting for…` | The message identifies the missing HUD panel, local player marker, names or other condition. |
+| `Loaded. Diagnostics v9.` | This version of the script started. |
+| `Waiting for…` | The message identifies the missing HUD panel, local player marker, teammate portrait or other condition. |
 | `HUD ready. Local player alive.` | The script found your portrait and is watching for a death. |
+| `Lane partner locked. Local portrait 3. Partner portrait 4.` | The mod remembered your lane pair. Check the two allied positions at 1:00, including dead teammates. |
 | `Living teammates 4. InParty 2.` | Of four available teammates, two have the party marker. Counts exclude you. |
-| `Chose` | The mod picked a party member or teammate. |
+| `Ranked by kills. Kills 10. Souls 21500.` | The deciding stat and selected teammate's displayed scores. Missing values show as `unavailable`. |
+| `Scores tied or unavailable.` | The scores left multiple leaders. The log says whether the camera stayed put or the mod chose the leftmost tied portrait. |
+| `Chose` | The mod picked a lane partner, party member or teammate. |
 | `Before activation / 4.2s / Watching portrait 2.` | The HUD showed portrait 2 just before a click, 4.2 seconds after death detection. A missing marker is reported separately. |
 | `Activating` | The mod tried to click the selected portrait. |
 | `Confirmed` or `Already watching` | The HUD identifies the chosen player as the current target. |
@@ -74,13 +82,13 @@ For example, `Last death / 10.5s / Confirmed portrait 4 via SpectatorTarget.` me
 
 Built for [Deadlock client 6913](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). The [base HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/base_hud.xml) contains the game HUD, which [owns the top bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud.xml#L244). A [community playtest on an earlier client](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) found that map loads rebuild the top bar. The mod discards pending camera actions when the bar changes. Mods that replace the base HUD can still conflict. A Street Brawl test of v5 confirmed teammate selection and switching after the watched teammate died. V6 ignores names left on a [collapsed spectator bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/hud.css#L2264-L2274) between deaths. V7 playtests confirmed party priority, fallback after the party member died and manual switching. One Street Brawl death briefly showed a different teammate before the switch.
 
-V8 checks the [portrait button](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L461-L471) every [HUD frame](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/scripts/async.js#L5-L17) from 3 to 5 seconds after death detection while waiting to spectate. It also checks each frame for up to a second after a click so it can recognize a quick manual switch. Deadlock controls when the button becomes available and may already have displayed another player. The visible transition still needs a live check.
+V9 checks the [portrait button](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L461-L471) every [HUD frame](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/scripts/async.js#L5-L17) from 3 to 5 seconds after death detection while waiting to spectate. It also checks each frame for up to a second after a click so it can recognize a quick manual switch. Deadlock controls when the button becomes available and may already have displayed another player. The visible transition still needs a live check.
 
-For a private match check, join with two friends and another teammate whose name sorts before theirs. Die while all three are alive. Check the first friend's camera, then the second friend's when the first dies, then the other teammate's when both friends are dead. Check that you regain control on respawn. If the camera doesn't change, look for `[Auto Spectate]` in the F7 console.
+V9 reads [kills](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L86-L98) and [souls](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L29-L32) from each portrait. The game can hide those labels. To check live values, leave Tab closed until the camera settles, then compare the scoreboard with the `Ranked by` line in F7.
 
 ## Run the offline tests
 
-Run `node --test` from this directory with Node.js 20 or newer. The tests simulate the HUD, including all 243 combinations of five teammates being alive, dead or disconnected. They also simulate a short death with a late spectator button at every millisecond offset in the 300 ms polling interval, missing name and spectator data, manual changes, ignored clicks and recovery after HUD errors. The entry test covers 150 timing offsets at each of three simulated frame intervals (4, 8 and 16 ms). The mock supplies the clock, HUD states and click responses. No game, party, network access or Modlock installation is needed for these tests.
+Run `node --test` from this directory with Node.js 20 or newer. The tests simulate all six lane positions, the 1:00 and 10:00 transitions and all 243 combinations of five teammates being alive, dead or disconnected. They also cover late spectator buttons, manual changes, ignored clicks and HUD errors. The entry test covers 150 timing offsets at each of three simulated frame intervals (4, 8 and 16 ms). The mock supplies the clock, HUD states and click responses. No game, party, network access or Modlock installation is needed for these tests.
 
 Run `python3 tests/test_install_check.py -v` with Windows PowerShell or PowerShell 7 available to test the checker against temporary game folders and packaged VPKs. These tests verify that the checker leaves files unchanged.
 
