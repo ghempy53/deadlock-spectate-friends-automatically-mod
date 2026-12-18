@@ -6,7 +6,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v7.');
+    log('Loaded. Diagnostics v8.');
     const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
@@ -374,7 +374,7 @@
         const title = box.FindChild('ASCheckTitle');
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
-        title.text = 'AUTO SPECTATE   /   V7   /   RUNNING   /   ' + seconds + 's' + gameClock();
+        title.text = 'AUTO SPECTATE   /   V8   /   RUNNING   /   ' + seconds + 's' + gameClock();
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
@@ -383,6 +383,22 @@
             result.style.visibility = lastResult ? 'visible' : 'collapse';
         }
         lastDisplay = key;
+    }
+
+    function pollDelay() {
+        if (!session) return 0.3;
+        const pending = session.request;
+        if (!pending || hudError) return 0.15;
+
+        // Catch even a brief confirmation before a manual switch. Stop the
+        // frame checks when follow() clears the request or its deadline passes.
+        const now = Date.now();
+        if (pending.attempts) return now < pending.nextAt ? 0 : 0.15;
+
+        // The default death camera lasts 4s. Check each Panorama frame around
+        // that transition, but let the live button decide when we can click.
+        const elapsed = now - session.startedAt;
+        return elapsed >= 3000 && elapsed < 5000 ? 0 : 0.15;
     }
 
     function tick() {
@@ -396,7 +412,7 @@
             if (hudError !== message) log(message + ' Retrying.');
             hudError = message;
         }
-        $.Schedule(session ? 0.15 : 0.3, tick);
+        $.Schedule(pollDelay(), tick);
         try { showCheck(); } catch (_) { /* The display cannot stop HUD polling. */ }
     }
 

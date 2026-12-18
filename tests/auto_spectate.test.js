@@ -85,7 +85,7 @@ function match(...allies) {
         GetContextPanel: () => root,
         Msg(message) { messages.push(message); },
         Schedule(seconds, callback) {
-            queue.push({ at: now + Math.max(1, seconds * 1000), callback });
+            queue.push({ at: now + Math.max(game.frameMs, seconds * 1000), callback });
             queue.sort((a, b) => a.at - b.at);
         },
         DispatchEvent(event, button, source) {
@@ -104,7 +104,7 @@ function match(...allies) {
         }
     };
     const game = { cards, enemies, root, hud, core, top, commands, activations, messages,
-        advance, watch, die, respawn, reload, $, confirm: true };
+        advance, watch, die, respawn, reload, $, confirm: true, frameMs: 1 };
     function reload() {
         vm.runInNewContext(source, { $, Date: class extends Date { static now() { return now; } } });
     }
@@ -499,7 +499,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v7.',
+        '[Auto Spectate] Loaded. Diagnostics v8.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
@@ -815,6 +815,88 @@ test('a short Sandbox death activates a late button at every poll offset, even w
         g.respawn();
         g.advance(5000);
         assert.deepEqual(g.commands, [3]);
+    }
+});
+
+test('the first usable spectator frame selects the party ally across all dead poll offsets', () => {
+    for (const frameMs of [4, 8, 16]) {
+        for (let offset = 0; offset < 150; offset++) {
+            const g = match(['Amy'], ['Sam', 'InParty'], ['Tess']);
+            g.frameMs = frameMs;
+            g.advance(offset);
+            g.cards[0].classes.add('Dead');
+            g.advance(4000);
+            assert.deepEqual(g.commands, []);
+            // The game selects a different living teammate as spectator mode starts.
+            g.watch(g.cards[3]);
+            g.hud.classes.add('spec_mode');
+            g.advance(frameMs);
+            assert.deepEqual(g.commands, [3], 'frame ' + frameMs + ', offset ' + offset);
+            g.advance(1500);
+            assert.deepEqual(g.commands, [3]);
+            assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
+        }
+    }
+});
+
+test('a quick manual switch back to the initial player survives the retry deadline', () => {
+    const g = match(['Amy'], ['Sam', 'InParty'], ['Tess']);
+    g.frameMs = 16;
+    g.watch(g.cards[3]);
+    const activate = g.$.DispatchEvent;
+    g.$.DispatchEvent = (...args) => {
+        activate(...args); // The HUD confirms the party ally after 16 ms.
+        g.$.Schedule(0.050, () => g.watch(g.cards[3]));
+    };
+    g.die();
+    g.advance(3000);
+    assert.deepEqual(g.commands, [3]);
+    assert.ok(g.cards[3].BHasClass('SpectatorTarget'));
+    g.cards[3].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 3]);
+});
+
+test('a delayed portrait layout rechecks party eligibility on its first usable frame', () => {
+    const g = match(['Amy'], ['Sam', 'InParty'], ['Zoe', 'Dead', 'InParty']);
+    g.frameMs = 8;
+    g.cards[0].classes.add('Dead');
+    g.advance(3800);
+    g.hud.classes.add('spec_mode');
+    const button = g.cards[2].FindChild('SpectatePlayerButtonPanel');
+    button.actuallayoutheight = 0;
+    g.advance(60);
+    assert.deepEqual(g.commands, []);
+    g.cards[2].classes.add('Dead');
+    g.cards[3].classes.delete('Dead');
+    g.advance(8);
+    assert.deepEqual(g.commands, [4]);
+});
+
+test('next-frame polling ends on confirmation or timeout and never queues a stale click', () => {
+    for (const outcome of ['confirm', 'already watching', 'respawn', 'timeout', 'replay']) {
+        const g = match(['Amy'], ['Sam', 'InParty']);
+        g.frameMs = 8;
+        let frames = 0;
+        const schedule = g.$.Schedule;
+        g.$.Schedule = (seconds, callback) => {
+            if (seconds === 0) frames++;
+            schedule(seconds, callback);
+        };
+        g.advance(1000);
+        assert.equal(frames, 0);
+        g.cards[0].classes.add('Dead');
+        g.advance(3800);
+        assert.ok(frames > 0);
+        if (outcome === 'already watching') g.watch(g.cards[2]);
+        if (outcome === 'respawn') g.cards[0].classes.delete('Dead');
+        if (outcome === 'replay') g.hud.classes.add('deathReplayActive');
+        if (outcome !== 'timeout') g.hud.classes.add('spec_mode');
+        g.advance(outcome === 'timeout' ? 2000 : 80);
+        const stoppedAt = frames;
+        g.advance(15000);
+        assert.equal(frames, stoppedAt, outcome);
+        assert.deepEqual(g.commands, outcome === 'confirm' ? [3] : [], outcome);
     }
 });
 
