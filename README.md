@@ -15,7 +15,7 @@ If an earlier Sandbox Check showed no panel, **leave Deadlock closed or running 
 The checker reads the search order from `gameinfo.gi`, scans the numbered VPK indexes and relevant loose files in `game/citadel/custom` and `game/citadel/addons`, and checks Auto Spectate against known SHA-256 hashes. It also checks slot 92 for a wrong file or double extension. It does not modify anything, contact a server or inspect the running game.
 
 - **Sandbox Check v2** used the top bar. An earlier provider under `OVERLAP [Top bar]` can explain a missing badge and startup message. A stylesheet alone cannot replace a layout.
-- **Sandbox Check v3–v7** use `base_hud.vxml_c`. If you see **HOLD**, an unknown build or an unexpected filename, resolve the reported issue before launching. Keep any unrelated VPKs intact.
+- **Sandbox Check v3–v8** use `base_hud.vxml_c`. If you see **HOLD**, an unknown build or an unexpected filename, resolve the reported issue before launching. Keep any unrelated VPKs intact.
 - The checker lists numbered providers by [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58). This reports disk contents. Only a running game can establish which resources it loaded.
 
 ## Install one version
@@ -27,13 +27,13 @@ The checker reads the search order from `gameinfo.gi`, scans the numbered VPK in
 
 ## Test in Sandbox without friends
 
-With **Sandbox Check v7** installed, enter Hero Sandbox and look below the top center of the HUD. You can check startup without dying.
+With **Sandbox Check v8** installed, enter Hero Sandbox and look below the top center of the HUD. You can check startup without dying.
 
 | What you see | What it means |
 | --- | --- |
 | No panel | Stop here. Check the installed hash, search paths and base HUD conflicts. |
-| Amber `V7 / LAYOUT ONLY` persists | The layout appeared but the script hasn't updated the panel. |
-| `V7 / RUNNING` with advancing seconds | The script is updating the display. An additional match clock confirms it read the top bar. |
+| Amber `V8 / LAYOUT ONLY` persists | The layout appeared but the script hasn't updated the panel. |
+| `V8 / RUNNING` with advancing seconds | The script is updating the display. An additional match clock confirms it read the top bar. |
 | `Waiting for…` | The second line identifies the missing panel or state, even if the top bar is absent. |
 | `HUD ready. Local player alive.` | The script found your portrait. |
 
@@ -58,7 +58,7 @@ After the match, open F7 and search for `[Auto Spectate]`. Both versions record 
 
 | Message | What it tells you |
 | --- | --- |
-| `Loaded. Diagnostics v7.` | This version of the script started. |
+| `Loaded. Diagnostics v8.` | This version of the script started. |
 | `Waiting for…` | The message identifies the missing HUD panel, local player marker, names or other condition. |
 | `HUD ready. Local player alive.` | The script found your portrait and is watching for a death. |
 | `Living teammates 4. InParty 2.` | Of four available teammates, two have the party marker. Counts exclude you. |
@@ -72,13 +72,15 @@ For example, `Last death / 10.5s / Confirmed portrait 4 via SpectatorTarget.` me
 
 ## Compatibility and testing
 
-Built for [Deadlock client 6913](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). The [base HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/base_hud.xml) contains the game HUD, which [owns the top bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud.xml#L244). A [community playtest on an earlier client](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) found that map loads rebuild the top bar. The mod discards pending camera actions when the bar changes. Mods that replace the base HUD can still conflict. A Street Brawl test of v5 confirmed teammate selection and switching after the watched teammate died. V6 ignores names left on a [collapsed spectator bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/hud.css#L2264-L2274) between deaths. A v6 Street Brawl test confirmed all six clicks on the first attempt. Party priority and v7 console summaries still need a live check.
+Built for [Deadlock client 6913](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). The [base HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/base_hud.xml) contains the game HUD, which [owns the top bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud.xml#L244). A [community playtest on an earlier client](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) found that map loads rebuild the top bar. The mod discards pending camera actions when the bar changes. Mods that replace the base HUD can still conflict. A Street Brawl test of v5 confirmed teammate selection and switching after the watched teammate died. V6 ignores names left on a [collapsed spectator bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/hud.css#L2264-L2274) between deaths. V7 playtests confirmed party priority, fallback after the party member died and manual switching. One Street Brawl death briefly showed a different teammate before the switch.
+
+V8 checks the [portrait button](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L461-L471) every [HUD frame](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/scripts/async.js#L5-L17) from 3 to 5 seconds after death detection while waiting to spectate. It also checks each frame for up to a second after a click so it can recognize a quick manual switch. Deadlock controls when the button becomes available and may already have displayed another player. The visible transition still needs a live check.
 
 For a private match check, join with two friends and another teammate whose name sorts before theirs. Die while all three are alive. Check the first friend's camera, then the second friend's when the first dies, then the other teammate's when both friends are dead. Check that you regain control on respawn. If the camera doesn't change, look for `[Auto Spectate]` in the F7 console.
 
 ## Run the offline tests
 
-Run `node --test` from this directory with Node.js 20 or newer. The tests simulate the HUD, including all 243 combinations of five teammates being alive, dead or disconnected. They also simulate a short death with a late spectator button at every millisecond offset in the 300 ms polling interval, missing name and spectator data, manual changes, ignored clicks and recovery after HUD errors. The mock supplies the clock, HUD states and click responses. No game, party, network access or Modlock installation is needed for these tests.
+Run `node --test` from this directory with Node.js 20 or newer. The tests simulate the HUD, including all 243 combinations of five teammates being alive, dead or disconnected. They also simulate a short death with a late spectator button at every millisecond offset in the 300 ms polling interval, missing name and spectator data, manual changes, ignored clicks and recovery after HUD errors. The entry test covers 150 timing offsets at each of three simulated frame intervals (4, 8 and 16 ms). The mock supplies the clock, HUD states and click responses. No game, party, network access or Modlock installation is needed for these tests.
 
 Run `python3 tests/test_install_check.py -v` with Windows PowerShell or PowerShell 7 available to test the checker against temporary game folders and packaged VPKs. These tests verify that the checker leaves files unchanged.
 
