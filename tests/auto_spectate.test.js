@@ -141,6 +141,213 @@ function scores(card, kills, souls) {
     return { killLabel, soulLabel };
 }
 
+function laneMatch(time = '1:00') {
+    const g = match(['Zoe'], ['Amy', 'InParty'], ['Ben', 'InParty'], ['Cal'], ['Dee']);
+    g.clock = new Panel(new Panel(g.top, '', 'Panel', 'GameClock'), 'GameTime', 'Label');
+    g.clock.text = time;
+    scores(g.cards[1], '0', '600');
+    scores(g.cards[2], '5', '11k');
+    scores(g.cards[3], '5', '12k');
+    scores(g.cards[4], '9', '22k');
+    scores(g.cards[5], '6', '20k');
+    return g;
+}
+
+test('pairs all six allied positions at one minute before reading scores or filtering dead players', () => {
+    for (let i = 0; i < 6; i++) {
+        const g = laneMatch('0:59');
+        const row = g.cards.slice(1);
+        row.splice(i, 0, g.cards[0]);
+        const partner = row[i ^ 1];
+        row.forEach((card, j) => { card.actualxoffset = j * 88; });
+        row[(i + 2) % 6].classes.add('Dead');
+        row[(i + 4) % 6].classes.add('Disconnected');
+        let reads = 0;
+        for (const card of g.cards.slice(1)) {
+            for (const label of [card.FindChildTraverse('SoulsValue'), card.FindChildrenWithClassTraverse('kills')[0]]) {
+                Object.defineProperty(label, 'text', { get() { reads++; return '9'; } });
+            }
+        }
+        g.advance();
+        assert.doesNotMatch(g.messages.join('\n'), /Lane partner locked/);
+        g.clock.text = ' 01:00 ';
+        g.advance();
+        assert.equal(g.messages.filter(m => m.includes('Lane partner locked')).length, 1);
+        g.clock.text = '9:59';
+        g.die();
+        assert.deepEqual(g.commands, [(i ^ 1) + 1]);
+        assert.ok(partner.BHasClass('SpectatorTarget'));
+        assert.equal(reads, 0);
+        assert.match(g.messages.join('\n'), /Chose lane partner/);
+    }
+});
+
+test('uses the current pair before one minute and remembers the one-minute partner across reorders and deaths', () => {
+    const g = laneMatch('0:30');
+    g.die();
+    assert.deepEqual(g.commands, [2]);
+    g.respawn();
+    g.cards[5].actualxoffset = 44;
+    g.clock.text = '1:00';
+    g.advance();
+    g.cards[5].actualxoffset = 440;
+    g.clock.text = '2:00';
+    g.die();
+    g.respawn();
+    g.clock.text = '{s:game_clock}';
+    g.die();
+    assert.deepEqual(g.commands, [2, 6, 6]);
+    assert.equal(g.messages.filter(m => m.includes('Lane partner locked')).length, 1);
+});
+
+test('captures a dead partner on the first usable layout after 1:00, then resumes them after fallback', () => {
+    const g = laneMatch();
+    g.cards[1].classes.add('Dead');
+    g.cards[1].actualxoffset = 0;
+    g.advance();
+    assert.doesNotMatch(g.messages.join('\n'), /Lane partner locked/);
+    g.cards[1].actualxoffset = 88;
+    g.clock.text = '1:01';
+    g.advance();
+    g.cards[1].actualxoffset = 490;
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+    g.cards[1].classes.delete('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 6]);
+    g.cards[1].classes.add('Disconnected');
+    g.cards[3].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 6, 2]);
+    g.cards[2].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 6, 2, 4]);
+});
+
+test('an empty lane slot and a disabled score leader both yield to an available teammate', () => {
+    const g = laneMatch();
+    g.cards[1].FindChildrenWithClassTraverse('PlayerName')[0].text = '{s:player_name}';
+    g.cards[1].FindChildTraverse('SoulsValue').text = '{s:gold}';
+    g.cards[3].FindChild('SpectatePlayerButtonPanel').enabled = false;
+    g.die();
+    g.advance(5000);
+    assert.deepEqual(g.commands, [3]);
+    g.respawn();
+    g.cards[1].classes.add('Dead');
+    g.die();
+    assert.deepEqual(g.commands, [3, 3]);
+});
+
+test('an unconfirmed fallback does not block a returning partner or cause endless retries', () => {
+    const g = laneMatch();
+    g.confirm = false;
+    g.cards[1].classes.add('Dead');
+    g.die();
+    g.advance(4000);
+    g.cards[1].classes.delete('Dead');
+    g.advance(8000);
+    assert.deepEqual(g.commands, [4, 4, 2, 2]);
+});
+
+test('the lane snapshot survives a death replay and resets between matches', () => {
+    const g = laneMatch();
+    g.advance();
+    g.hud.classes.add('deathReplayActive');
+    g.advance();
+    g.cards[5].actualxoffset = 44;
+    g.hud.classes.delete('deathReplayActive');
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+    g.respawn();
+    g.hud.classes.add('InHideout');
+    g.advance();
+    g.hud.classes.delete('InHideout');
+    g.clock.text = '1:05';
+    g.die();
+    assert.deepEqual(g.commands, [3, 2]);
+    assert.equal(g.messages.filter(m => m.includes('Lane partner locked')).length, 2);
+});
+
+test('a manual choice survives a partner revival and a clock boundary', () => {
+    const g = laneMatch('0:59');
+    g.cards[1].classes.add('Dead');
+    g.die();
+    g.watch(g.cards[5]);
+    g.clock.text = '1:00';
+    g.cards[1].classes.delete('Dead');
+    g.advance(2500);
+    assert.deepEqual(g.commands, [4]);
+    g.cards[5].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [4, 2]);
+    g.watch(g.cards[4]);
+    g.advance();
+    g.clock.text = '10:00';
+    g.advance(2500);
+    assert.deepEqual(g.commands, [4, 2]);
+    g.cards[4].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [4, 2, 4]);
+});
+
+test('a lane partner with an unusable button yields to the party score leader', () => {
+    for (const state of [{ enabled: false }, { visible: false }, { actuallayoutheight: 0 },
+        { id: 'Missing' }, { IsValid: () => false }]) {
+        const g = laneMatch('4:00');
+        Object.assign(g.cards[1].FindChild('SpectatePlayerButtonPanel'), state);
+        g.die();
+        assert.deepEqual(g.commands, [4]);
+        assert.match(g.messages.join('\n'), /Ranked by souls/);
+    }
+});
+
+test('a collapsed button row during the death camera waits for the partner without ranking', () => {
+    const g = laneMatch();
+    const buttons = g.cards.map(p => p.FindChild('SpectatePlayerButtonPanel'));
+    buttons.forEach(b => { b.visible = false; });
+    g.cards[0].classes.add('Dead');
+    g.advance(3900);
+    assert.deepEqual(g.commands, []);
+    buttons.forEach(b => { b.visible = true; });
+    g.hud.classes.add('spec_mode');
+    g.advance(1);
+    assert.deepEqual(g.commands, [2]);
+    assert.doesNotMatch(g.messages.join('\n'), /Ranked by/);
+});
+
+test('at 10:00 a new selection or a still-waiting click uses scores', () => {
+    const g = laneMatch('9:59');
+    g.die();
+    g.respawn();
+    g.clock.text = '10:00';
+    g.die();
+    assert.deepEqual(g.commands, [2, 4]);
+    const h = laneMatch('9:59');
+    h.cards[0].classes.add('Dead');
+    h.advance(3900);
+    h.clock.text = '10:00';
+    h.hud.classes.add('spec_mode');
+    h.advance(1);
+    assert.deepEqual(h.commands, [4]);
+});
+
+test('mode exclusions, nonstandard teams and invalid clocks retain score selection', () => {
+    for (const mode of ['gStreetBrawl', 'gamemode_streetbrawl', 'gPVE', 'connectedToHeroTesting', 'connectedToTutorial']) {
+        const g = laneMatch();
+        g.hud.classes.add(mode);
+        g.die();
+        assert.deepEqual(g.commands, [4], mode);
+        assert.doesNotMatch(g.messages.join('\n'), /lane partner/i);
+    }
+    const g = match(['Zoe'], ['Amy'], ['Ben', 'InParty']);
+    new Panel(g.top, 'GameTime', 'Label').text = '2:00';
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+    const h = laneMatch('2:65');
+    h.die();
+    assert.deepEqual(h.commands, [4]);
+});
+
 test('prefers total kills over souls, streaks and alphabetical position with Tab closed', () => {
     const g = match(['Amy'], ['Zoe'], ['Bob', 'Dead'], ['Cal', 'Disconnected']);
     new Panel(g.cards[1], '', 'Label', 'KillStreakNum').text = '25';
@@ -171,7 +378,7 @@ test('breaks a kill tie using only the tied leaders’ souls, including zero kil
     assert.deepEqual(g.commands, [4]);
 });
 
-test('uses comparable souls for incomplete kills and names for a final tie', () => {
+test('uses comparable souls for incomplete kills and the leftmost portrait for an exact tie', () => {
     const g = match(['Bob'], ['amy'], ['Zoe']);
     scores(g.cards[1], '7', '9k');
     const amy = scores(g.cards[2], '1', '9,000');
@@ -181,7 +388,37 @@ test('uses comparable souls for incomplete kills and names for a final tie', () 
     amy.killLabel.text = '7';
     g.cards[3].classes.add('Dead');
     g.advance();
-    assert.deepEqual(g.commands, [4, 3]);
+    assert.deepEqual(g.commands, [4, 2]);
+    assert.match(g.messages.join('\n'), /Scores tied or unavailable. Using leftmost tied portrait/);
+});
+
+test('keeps the camera on a tied leader in either group regardless of display names', () => {
+    for (const flags of [[], ['InParty']]) {
+        const g = match(['Amy', ...flags], ['Zoe', ...flags]);
+        scores(g.cards[1], '0', '600');
+        scores(g.cards[2], '0', '600');
+        g.watch(g.cards[2]);
+        g.die();
+        assert.deepEqual(g.commands, []);
+        assert.match(g.messages.join('\n'), /Scores tied or unavailable. Keeping current target/);
+        g.cards[2].classes.add('Dead');
+        g.advance();
+        assert.deepEqual(g.commands, [2]);
+    }
+});
+
+test('a watched outsider or lower scorer cannot displace the leftmost tied leader', () => {
+    for (const flags of [[], ['InParty']]) {
+        const g = match(['Amy', ...flags], ['Zoe', ...flags], ['Aaron']);
+        scores(g.cards[1], '4', '15k');
+        scores(g.cards[2], '4', '15k');
+        scores(g.cards[3], flags.length ? '10' : '3', '30k');
+        g.cards[2].actualxoffset = 44; // Ahead of Amy despite child order.
+        g.watch(g.cards[3]);
+        g.die();
+        assert.deepEqual(g.commands, [2]);
+        assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
+    }
 });
 
 test('uses kills alone when souls are missing and souls alone without a KDA row', () => {
@@ -225,7 +462,7 @@ test('unreadable or malformed scores never become zero or leak into F7', () => {
     scores(h.cards[1], '19 kills', '40k forged');
     scores(h.cards[2], '{i:kills}', '{s:gold}');
     h.die();
-    assert.deepEqual(h.commands, [3]);
+    assert.deepEqual(h.commands, [2]);
     assert.doesNotMatch(h.messages.join('\n'), /forged|HUD read failed/);
 });
 
@@ -294,23 +531,23 @@ test('uses the latest scores at spectator entry without delaying the first click
     assert.equal(g.messages.filter(m => m.includes('Ranked by')).length, 2);
 });
 
-test('cycles through living party members by name, then uses names when scores are missing', () => {
-    const g = match(['Aaron'], ['Zoe', 'InParty'], ['Bella'], ['mia', 'InParty'], ['Amy', 'InParty', 'Dead']);
+test('missing scores preserve portrait order within each group even with reversed names', () => {
+    const g = match(['Zack'], ['Zoe', 'InParty'], ['Bella'], ['mia', 'InParty'], ['Amy', 'InParty', 'Dead']);
     g.die();
-    assert.deepEqual(g.commands, [5]);
-    g.cards[4].classes.add('Dead');
-    g.advance();
-    assert.deepEqual(g.commands, [5, 3]);
     g.cards[2].classes.add('Dead');
     g.advance();
-    assert.deepEqual(g.commands, [5, 3, 2]);
+    g.cards[4].classes.add('Dead');
+    g.advance();
     g.cards[1].classes.add('Dead');
     g.advance();
-    assert.deepEqual(g.commands, [5, 3, 2, 4]);
+    assert.deepEqual(g.commands, [3, 5, 2, 4]);
+    assert.doesNotMatch(g.messages.join('\n'), /Ranked by name/);
 });
 
 test('without a party, ignores enemies and unavailable allies, preserving slot numbers', () => {
     const g = match(['Ada', 'Dead'], ['Amy', 'Disconnected'], ['Zach'], ['bob']);
+    scores(g.cards[3], '4', '10k');
+    scores(g.cards[4], '5', '9k');
     g.die();
     assert.deepEqual(g.commands, [5]);
 });
@@ -342,6 +579,8 @@ test('waits during a team wipe and starts watching when someone revives', () => 
 
 test('a confirmed target stays selected until unavailable, then priority is recomputed', () => {
     const g = match(['Zoe'], ['Amy', 'InParty', 'Dead'], ['Ben']);
+    scores(g.cards[1], '3', '9k');
+    scores(g.cards[3], '3', '12k');
     g.die();
     g.cards[2].classes.delete('Dead');
     g.advance(5000);
@@ -382,12 +621,16 @@ test('duplicate display names remain distinct by card and party membership', () 
     assert.deepEqual(g.commands, [3, 2]);
 });
 
-test('waits for a late party label before ordering the party', () => {
+test('a late party name cannot delay the first click or change the score leader', () => {
     const g = match(['Abel'], ['Zoe', 'InParty'], ['{s:player_name}', 'InParty']);
-    g.$.Schedule(0.4, () => {
-        g.cards[3].FindChildrenWithClassTraverse('PlayerName')[0].text = '  Anna  ';
-    });
-    g.die();
+    scores(g.cards[2], '1', '20k');
+    scores(g.cards[3], '2', '10k');
+    g.cards[0].classes.add('Dead');
+    g.hud.classes.add('spec_mode');
+    g.advance(300);
+    assert.deepEqual(g.commands, [4]);
+    g.cards[3].FindChildrenWithClassTraverse('PlayerName')[0].text = 'Zzz';
+    g.advance(2000);
     assert.deepEqual(g.commands, [4]);
 });
 
@@ -505,6 +748,9 @@ test('recognizes a unique watched name when only the spectate bar updates', () =
 
 test('a name left over between deaths cannot turn the initial camera into a manual switch', () => {
     const g = match(['Zoe'], ['Amy'], ['Ben']);
+    scores(g.cards[1], '1', '12k');
+    scores(g.cards[2], '3', '10k');
+    scores(g.cards[3], '2', '11k');
     const { label } = spectateBar(g, 'Amy');
     g.die();
     g.respawn();
@@ -606,7 +852,8 @@ test('a replacement click panel is resolved again before retrying', () => {
 
 test('all 243 combinations of living, dead and disconnected allies follow the same priority', () => {
     const roster = [['Zoe', 'InParty'], ['Ben'], ['Finn', 'InParty'], ['Amy'], ['Cora', 'InParty']];
-    const priority = [6, 4, 2, 5, 3]; // Cora, Finn, Zoe, then Amy and Ben.
+    const stats = [['5', '8k'], ['9', '8k'], ['5', '12k'], ['8', '21k'], ['3', '18k']];
+    const priority = [4, 2, 6, 3, 5]; // Finn, Zoe, Cora, then Ben and Amy.
     const states = [[], ['Dead'], ['Disconnected']];
     let cases = [[]];
     for (const player of roster) {
@@ -614,6 +861,7 @@ test('all 243 combinations of living, dead and disconnected allies follow the sa
     }
     for (const team of cases) {
         const g = match(...team);
+        stats.forEach((pair, i) => scores(g.cards[i + 1], ...pair));
         const expected = priority.filter(slot => !team[slot - 2].some(s => s === 'Dead' || s === 'Disconnected'));
         g.die();
         for (const slot of expected) {
@@ -627,6 +875,8 @@ test('all 243 combinations of living, dead and disconnected allies follow the sa
 
 test('a party member dying before confirmation cancels their retry and picks the next friend', () => {
     const g = match(['Amy'], ['Zoe', 'InParty'], ['Finn', 'InParty']);
+    scores(g.cards[2], '2', '12k');
+    scores(g.cards[3], '3', '11k');
     g.confirm = false;
     g.die();
     assert.deepEqual(g.commands, [4]);
@@ -886,6 +1136,8 @@ test('the base HUD survives top bar destruction and drops pending camera request
 test('replacing an attached bar or local slot without a gap retires the previous camera session', () => {
     for (const replace of ['bar', 'local', 'empty row']) {
         const g = match(['Aaron'], ['Zoe', 'InParty']);
+        scores(g.cards[1], '2', '8k');
+        scores(g.cards[2], '1', '9k');
         g.die();
         assert.deepEqual(g.commands, [3]);
         g.cards[2].classes.delete('InParty');
@@ -1069,6 +1321,8 @@ test('next-frame polling ends on confirmation or timeout and never queues a stal
 
 test('a visibly laid out portrait works without an ancestor mode class', () => {
     const g = match(['Dummy'], ['Bot']);
+    scores(g.cards[1], '0', '600');
+    scores(g.cards[2], '1', '800');
     const button = g.cards[2].FindChild('SpectatePlayerButtonPanel');
     button.visible = true;
     button.actuallayoutheight = 125;
@@ -1100,6 +1354,8 @@ test('respawning before the early request leaves the camera alone', () => {
 
 test('two short deaths survive absent class search and distinguish a request from confirmation', () => {
     const g = match(['Dummy'], ['Amy']);
+    scores(g.cards[1], '0', '600');
+    scores(g.cards[2], '1', '800');
     const { result } = sandboxCheck(g);
     g.cards[1].FindChild('PlayerNameNWContainer').FindChildrenWithClassTraverse = undefined;
     g.cards[2].FindChild('PlayerNameNWContainer').FindChildrenWithClassTraverse = () => null;
@@ -1158,15 +1414,17 @@ test('a failed eligibility check stops requests and survives respawn without exp
     assert.doesNotMatch(g.messages.join('\n') + result.text, /Private Ally/);
 });
 
-test('unresolved or unreadable names never beat a named teammate or displace a known party', () => {
+test('a party member with an unreadable name can win on kills', () => {
     const g = match(['Aaron'], ['Zoe', 'InParty'], ['Unknown', 'InParty']);
+    scores(g.cards[2], '1', '10k');
+    scores(g.cards[3], '4', '9k');
     const label = g.cards[3].FindChildrenWithClassTraverse('PlayerName')[0];
     Object.defineProperty(label, 'text', { get() { throw new TypeError('private name'); } });
     g.die();
-    assert.deepEqual(g.commands, [3]);
-    g.cards[2].classes.add('Dead');
+    assert.deepEqual(g.commands, [4]);
+    g.cards[3].classes.add('Dead');
     g.advance();
-    assert.deepEqual(g.commands, [3, 4]);
+    assert.deepEqual(g.commands, [4, 3]);
     assert.doesNotMatch(g.messages.join('\n'), /private name|HUD read failed/);
 });
 

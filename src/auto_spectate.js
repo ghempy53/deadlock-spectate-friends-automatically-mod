@@ -11,9 +11,12 @@
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
         'inPostGame', 'GameStatePostGame', 'GameStatePostGamePlayOfTheGame'];
+    const noLanes = ['gStreetBrawl', 'gamemode_streetbrawl', 'gPVE', 'connectedToHeroTesting',
+        'connectedToTutorial', 'GameStatePreGameWait'];
     const instance = {};
     root.__autoSpectate = instance;
     let bar = null;
+    let lane = null;
     let session = null;
     let lastStatus = '';
     let hudError = '';
@@ -93,12 +96,6 @@
         return card.BHasClass('InParty');
     }
 
-    function compareNames(a, b) {
-        if (!a.name || !b.name) return Number(!a.name) - Number(!b.name);
-        // Panorama can throw RangeError in localeCompare even with no locale.
-        return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-    }
-
     function readKills(card) {
         try {
             // The KDA row can be collapsed with Tab closed. KillStreakNum
@@ -131,33 +128,85 @@
         }
     }
 
-    function choose(living, now) {
-        stage = 'player names';
-        const players = living.map(card => {
-            let name = '';
-            let party = card.BHasClass('InParty');
-            try {
-                const label = nameLabel(card);
-                party = party || inParty(card, label);
-                name = nameOf(label).toLowerCase();
-            } catch (error) {
-                optionalFailure('player name', error);
+    // Pair the full friendly row before removing dead or disconnected players.
+    // Remember the portrait itself across deaths, even if its position changes.
+    function lanePartner(cards, local) {
+        if (lane && lane.local !== local) lane = null;
+        if (!lane && cards.length !== 6) return null;
+        if (hudClass(noLanes)) {
+            lane = null;
+            return null;
+        }
+        const clock = gameClock();
+        if (!clock) return lane && lane.partner;
+        const [minutes, seconds] = clock.split(':');
+        const elapsed = Number(minutes) * 60 + Number(seconds);
+        if (elapsed >= 600) {
+            lane = null;
+            return null;
+        }
+        if (elapsed < 60) {
+            lane = null;
+            if (!local.BHasClass('Dead')) return null;
+        }
+        if (lane) return lane.partner;
+        if (cards.length !== 6) return null;
+        const row = cards.slice().sort((a, b) => a.actualxoffset - b.actualxoffset);
+        if (row.some((p, i) => !Number.isFinite(p.actualxoffset) ||
+            (i && p.actualxoffset === row[i - 1].actualxoffset))) return null;
+        const index = row.indexOf(local);
+        const other = index % 2 === 0 ? index + 1 : index - 1;
+        const partner = row[other];
+        if (elapsed >= 60) {
+            lane = { local, partner };
+            log('Lane partner locked. Local portrait ' + (index + 1) + '. Partner portrait ' + (other + 1) + '.');
+        }
+        return partner;
+    }
+
+    function buttonReady(button) {
+        return button && button.IsValid() && button.visible !== false &&
+            button.enabled !== false && button.actuallayoutheight !== 0;
+    }
+
+    function portrait(card) {
+        let populated = false;
+        let party = card.BHasClass('InParty');
+        try {
+            const label = nameLabel(card);
+            party = party || inParty(card, label);
+            populated = !!nameOf(label);
+        } catch (error) {
+            optionalFailure('player name', error);
+        }
+        // Empty slots can have placeholder kills. Names only establish occupancy.
+        return party || populated || readSouls(card) !== null ? { card, party } : null;
+    }
+
+    function available(card) {
+        return buttonReady(card.FindChild('SpectatePlayerButtonPanel'));
+    }
+
+    function choose(living, watched, partner) {
+        stage = 'teammate portraits';
+        if (partner) {
+            // During the death camera all buttons can be collapsed together.
+            if (living.includes(partner) && portrait(partner) &&
+                (partner === watched || available(partner) || !living.some(available))) {
+                return { card: partner, lane: true };
             }
-            return { card, party, name };
-        });
+            if (living.some(available)) living = living.filter(p => p === watched || available(p));
+        }
+        const players = living.map(portrait).filter(Boolean);
         const party = players.filter(p => p.party);
         const group = party.length ? party : players;
-        // A card can appear before its name. Give names a few frames to
-        // populate, keeping a party member ahead of every non-party player.
-        if (now < session.namesReadyBy && group.some(p => !p.name)) return null;
         stage = 'teammate ranking';
         for (const player of group) {
             player.kills = readKills(player.card);
             player.souls = readSouls(player.card);
         }
-        const eligible = group.filter(p => p.party || p.name || p.souls !== null);
-        let leaders = eligible;
-        let reason = 'name';
+        let leaders = group;
+        let reason;
         // Compare each stat across the remaining contenders. A missing value
         // is unknown, and a real zero is a valid score.
         for (const key of ['kills', 'souls']) {
@@ -167,13 +216,17 @@
             leaders = leaders.filter(p => p[key] === highest);
             if (leaders.length === 1) reason = key;
         }
-        const best = leaders.sort(compareNames)[0];
+        // Keep a tied leader on screen. Filtering preserves left-to-right order.
+        const best = leaders.find(p => p.card === watched) || leaders[0];
         if (!best) return null;
         if (!session.request || session.request.target !== best.card) {
             log('Living teammates ' + living.length + '. InParty ' + party.length + '.');
-            if (eligible.length > 1) {
+            if (reason) {
                 log('Ranked by ' + reason + '. Kills ' + (best.kills === null ? 'unavailable' : best.kills) +
                     '. Souls ' + (best.souls === null ? 'unavailable' : best.souls) + '.');
+            } else if (leaders.length > 1) {
+                log('Scores tied or unavailable. ' +
+                    (best.card === watched ? 'Keeping current target.' : 'Using leftmost tied portrait.'));
             }
         }
         return best;
@@ -208,9 +261,10 @@
         }
     }
 
-    function follow(card, verified = true) {
+    function follow(card, { verified = true, automatic = false } = {}) {
         session.following = card;
         session.verified = verified;
+        session.automatic = automatic;
         session.request = null;
         if (!card) session.result = '';
     }
@@ -219,7 +273,7 @@
         return ((now - session.startedAt) / 1000).toFixed(1) + 's';
     }
 
-    function update(cards, local) {
+    function update(cards, local, partner) {
         const now = Date.now();
         if (!session || session.local !== local) {
             status('Local death detected.');
@@ -239,15 +293,12 @@
                 previous.BHasClass('Dead') ? 'died' : 'became unavailable';
             log('Previous target ' + reason + '.');
             follow(null);
-            session.namesReadyBy = 0;
         }
         if (!living.length) {
             status('Waiting for a living teammate.');
-            session.namesReadyBy = 0;
             return follow(null);
         }
 
-        if (!session.namesReadyBy) session.namesReadyBy = now + 600;
         stage = 'watched portrait';
         const watched = watchedCard(living);
         const pending = session.request;
@@ -266,22 +317,24 @@
                 status(watched === session.following ? 'HUD confirmed the target after retries stopped.' :
                     'Camera changed to another living teammate. Following that choice.');
                 session.result = lastStatus;
-                follow(watched); // Respect manual switches.
+                return follow(watched, { automatic: watched === session.following && session.automatic });
             }
-            return;
+            // Only leave an automatic fallback when the lane partner returns.
+            if (!session.automatic || !partner || partner === session.following || !living.includes(partner) ||
+                !available(partner) || !portrait(partner)) return;
+            follow(null);
         }
-        // Positions are only for tie-breaking and diagnostics. Hero Sandbox
-        // can display the portraits in reverse child order.
+        // Hero Sandbox can display portraits in reverse child order.
         stage = 'portrait order';
         cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
         // Keep priority current while waiting for the button and before a retry.
         if (!pending || (pending.attempts < 2 && now >= pending.nextAt && watched !== pending.target)) {
-            const best = choose(cards.filter(card => living.indexOf(card) >= 0), now);
-            if (!best) return status('Waiting for player names.');
+            const best = choose(cards.filter(card => living.includes(card)), watched, partner);
+            if (!best) return status('Waiting for a populated teammate portrait.');
             if (!pending || pending.target !== best.card) {
                 session.request = { target: best.card, baseline: watched,
                     attempts: pending ? pending.attempts : 0, nextAt: 0 };
-                log('Chose ' + (best.party ? 'party member' : 'teammate') +
+                log('Chose ' + (best.lane ? 'lane partner' : best.party ? 'party member' : 'teammate') +
                     ' in portrait ' + (cards.indexOf(best.card) + 1) + '.');
             }
         }
@@ -293,13 +346,13 @@
             status((request.attempts ? 'Confirmed' : 'Already watching') + ' portrait ' + slot +
                 ' via ' + source + '.');
             session.result = lastStatus;
-            return follow(watched);
+            return follow(watched, { automatic: true });
         }
         if (now < request.nextAt) return;
         if (request.attempts >= 2) {
             const reason = watched ? 'Another portrait is selected.' : 'No watched portrait detected.';
             status('Could not confirm portrait ' + slot + '. ' + reason + ' Stopping retries.');
-            return follow(watched || request.target, !!watched);
+            return follow(watched || request.target, { verified: !!watched, automatic: !watched });
         }
 
         // Each portrait owns a button with the same ID. Resolve it on the
@@ -312,7 +365,7 @@
         if (!hudClass(['spec_mode']) && !(button.visible && button.actuallayoutheight > 0)) {
             return status('Waiting for spectator mode.');
         }
-        if (button.visible === false || button.enabled === false || button.actuallayoutheight === 0) {
+        if (!buttonReady(button)) {
             return status('Button unavailable on portrait ' + slot + '.');
         }
         request.attempts++;
@@ -332,6 +385,7 @@
 
     function missingPanel(name) {
         bar = null;
+        lane = null;
         lastResult = '';
         session = null;
         status('Waiting for ' + name + '.');
@@ -349,6 +403,7 @@
         if (!current || !current.IsValid()) return missingPanel('TopBar');
         if (bar !== current) {
             bar = current;
+            lane = null;
             lastResult = '';
             session = null;
         }
@@ -368,10 +423,13 @@
         stage = 'player state';
         const paused = hudClass(excluded);
         if (paused || local.BHasClass('Disconnected')) {
+            if (paused !== 'deathReplayActive') lane = null;
             lastResult = '';
             session = null;
             return status(paused ? 'Paused during ' + paused + '.' : 'Local player disconnected.');
         }
+        stage = 'lane partner';
+        const partner = lanePartner(cards, local);
         if (!local.BHasClass('Dead')) {
             if (session) {
                 lastResult = 'Last death / ' + sinceDeath(Date.now()) + ' / ' + (hudError || session.result || lastStatus);
@@ -381,7 +439,7 @@
             session = null;
             return status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
         }
-        update(cards, local);
+        update(cards, local, partner);
     }
 
     function active() {
@@ -396,7 +454,7 @@
         try {
             const label = bar.FindChildTraverse('GameTime');
             const time = (label && label.text || '').trim();
-            return /^\d{1,3}:[0-5]\d$/.test(time) ? '   /   ' + time : '';
+            return /^\d{1,3}:[0-5]\d$/.test(time) ? time : '';
         } catch (_) {
             return '';
         }
@@ -412,7 +470,8 @@
         const title = box.FindChild('ASCheckTitle');
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
-        title.text = 'AUTO SPECTATE   /   V9   /   RUNNING   /   ' + seconds + 's' + gameClock();
+        const clock = gameClock();
+        title.text = 'AUTO SPECTATE   /   V9   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
