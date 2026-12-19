@@ -804,6 +804,108 @@ test('respects a manual switch and resumes party selection when that player dies
     assert.deepEqual(g.commands, [2, 2]);
 });
 
+function deathTimer(card, seconds) {
+    card.classes.add('Dead');
+    const hero = card.FindChildTraverse('HeroContents') || new Panel(card, 'HeroContents');
+    const inner = new Panel(hero, '', 'Panel', 'HeroInnerContent');
+    const status = new Panel(inner, '', 'Panel', 'DeathStatus');
+    new Panel(status, '', 'Label', 'DeadLabel').text = '2'; // Hero level, not the timer.
+    const container = new Panel(status, '', 'Panel', 'RespawnContainer');
+    const label = new Panel(container, '', 'Label', 'RespawnTimer');
+    label.text = seconds;
+    return label;
+}
+
+test('short respawn keeps the watched ally through 3 to 0 even when another player takes the lead', () => {
+    const g = match(['Zoe'], ['Amy']);
+    scores(g.cards[1], '6', '20k');
+    const rival = scores(g.cards[2], '5', '25k');
+    g.die();
+    rival.killLabel.text = '7';
+    const timer = deathTimer(g.cards[1], '3');
+    for (const seconds of ['3', '2', '1', '0']) {
+        timer.text = seconds;
+        g.advance(750);
+        assert.deepEqual(g.commands, [2]);
+    }
+    g.cards[1].classes.delete('Dead');
+    g.advance(5000);
+    assert.deepEqual(g.commands, [2]);
+    assert.equal(g.messages.filter(line => line.includes('Keeping watched teammate')).length, 1);
+    assert.match(g.messages.at(-1), /Watched teammate respawned/);
+    g.cards[1].classes.add('Dead');
+    timer.text = '24';
+    g.advance(300);
+    assert.deepEqual(g.commands, [2, 3]);
+});
+
+test('short respawn survives a missing final tick and a team wipe without taking a new target', () => {
+    const g = match(['Zoe'], ['Amy', 'InParty', 'Dead']);
+    g.die();
+    const timer = deathTimer(g.cards[1], ' 2 ');
+    g.watch(null);
+    g.advance(600);
+    g.cards[2].classes.delete('Dead');
+    timer.text = '';
+    g.advance(300);
+    g.cards[1].classes.delete('Dead');
+    g.watch(g.cards[1]);
+    g.advance(1000);
+    assert.deepEqual(g.commands, [2]);
+    assert.doesNotMatch(g.messages.join('\n'), /Previous target died|Waiting for a living teammate/);
+});
+
+test('short respawn uses only the watched timer and rejects longer, missing or invalid values', () => {
+    for (const text of ['4', '13', '', '{d:respawn_time}', '3x', null]) {
+        const g = match(['Zoe', 'InParty'], ['Amy']);
+        g.die();
+        deathTimer(g.cards[0], '2');
+        if (text === null) g.cards[1].classes.add('Dead');
+        else deathTimer(g.cards[1], text);
+        g.advance(300);
+        assert.deepEqual(g.commands, [2, 3], String(text));
+    }
+});
+
+test('short respawn ends on disconnect, a longer timer, or a stuck countdown', () => {
+    for (const change of ['disconnect', 'permanent', 'longer', 'stuck']) {
+        const g = match(['Zoe', 'InParty'], ['Amy']);
+        g.die();
+        const timer = deathTimer(g.cards[1], '3');
+        g.advance(300);
+        assert.deepEqual(g.commands, [2]);
+        if (change === 'disconnect') g.cards[1].classes.add('Disconnected');
+        if (change === 'permanent') g.cards[1].classes.add('PermaDeath');
+        if (change === 'longer') timer.text = '12';
+        g.advance(change === 'stuck' ? 5000 : 300);
+        assert.deepEqual(g.commands, [2, 3], change);
+    }
+});
+
+test('short respawn respects a manual target, a new manual switch and local respawn', () => {
+    for (const action of ['switch', 'respawn']) {
+        const g = match(['Zoe', 'InParty'], ['Amy'], ['Ben']);
+        g.die();
+        g.watch(g.cards[2]);
+        g.advance();
+        deathTimer(g.cards[2], '0');
+        g.advance(300);
+        if (action === 'switch') g.watch(g.cards[3]);
+        else g.respawn();
+        g.advance(5000);
+        assert.deepEqual(g.commands, [2], action);
+    }
+});
+
+test('short respawn never holds an unconfirmed request', () => {
+    const g = match(['Zoe', 'InParty'], ['Amy']);
+    g.confirm = false;
+    g.die();
+    deathTimer(g.cards[1], '2');
+    g.advance(300);
+    assert.deepEqual(g.commands, [2, 3]);
+});
+
 test('respawning stops selection and a second death starts a fresh selection', () => {
     const g = match(['Zoe'], ['Amy', 'InParty']);
     g.die();
@@ -1119,7 +1221,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v11.',
+        '[Auto Spectate] Loaded. Diagnostics v12.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
