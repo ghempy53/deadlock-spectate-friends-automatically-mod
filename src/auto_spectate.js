@@ -6,7 +6,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v11.');
+    log('Loaded. Diagnostics v12.');
     const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
@@ -299,7 +299,34 @@
         session.verified = verified;
         session.automatic = automatic;
         session.request = null;
+        session.respawnDeadline = 0;
         if (!card) session.result = '';
+    }
+
+    function shortRespawn(card, now) {
+        if (!card.BHasClass('Dead') || card.BHasClass('Disconnected') ||
+            card.BHasClass('PermaDeath') || card.visible === false) return false;
+        let seconds = null;
+        try {
+            // DeadLabel is the hero level. Read only this portrait's countdown.
+            const inner = childWithClass(card.FindChildTraverse('HeroContents'), 'HeroInnerContent');
+            const death = childWithClass(inner, 'DeathStatus');
+            const container = childWithClass(death, 'RespawnContainer');
+            const timer = childWithClass(container, 'RespawnTimer');
+            const text = timer && timer.text;
+            if (typeof text === 'string' && /^\s*\d+\s*$/.test(text)) seconds = Number(text);
+        } catch (error) {
+            optionalFailure('respawn timer', error);
+        }
+        // A missing label can briefly interrupt the countdown at revival.
+        if (seconds === null) return now < session.respawnDeadline;
+        if (seconds > 3) return false;
+        // Allow a final HUD update after zero, but never extend a stuck timer.
+        if (!session.respawnDeadline) {
+            session.respawnDeadline = now + 4000;
+            status('Keeping watched teammate. Respawn in ' + seconds + 's.');
+        }
+        return now < session.respawnDeadline;
     }
 
     function sinceDeath(now) {
@@ -321,11 +348,24 @@
         // camera elsewhere in the same frame that the watched player died.
         const previous = session.following || (session.request && session.request.target);
         if (previous && living.indexOf(previous) < 0) {
+            // Only hold a camera the HUD confirmed on this teammate.
+            if (session.following && session.verified && cards.includes(previous) && shortRespawn(previous, now)) {
+                const changed = watchedCard(living);
+                if (changed) {
+                    status('Camera changed during short respawn. Following that choice.');
+                    session.result = lastStatus;
+                    follow(changed);
+                }
+                return;
+            }
             const reason = cards.indexOf(previous) < 0 ? 'left the team' :
                 previous.BHasClass('Disconnected') ? 'disconnected' :
                 previous.BHasClass('Dead') ? 'died' : 'became unavailable';
             log('Previous target ' + reason + '.');
             follow(null);
+        } else if (session.respawnDeadline) {
+            session.respawnDeadline = 0;
+            status('Watched teammate respawned.');
         }
         if (!living.length) {
             status('Waiting for a living teammate.');
@@ -520,7 +560,7 @@
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
         const clock = gameClock();
-        title.text = 'AUTO SPECTATE   /   V11   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
+        title.text = 'AUTO SPECTATE   /   V12   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
