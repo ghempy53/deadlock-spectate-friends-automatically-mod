@@ -6,12 +6,13 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v10.');
+    log('Loaded. Diagnostics v11.');
     const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
         'inPostGame', 'GameStatePostGame', 'GameStatePostGamePlayOfTheGame'];
     const streetBrawl = ['gStreetBrawl', 'gamemode_streetbrawl'];
+    const entryWindowMs = 400;
     const noLanes = [...streetBrawl, 'gPVE', 'connectedToHeroTesting',
         'connectedToTutorial', 'GameStatePreGameWait'];
     const instance = {};
@@ -184,19 +185,42 @@
         return party || populated || (!brawl && readSouls(card) !== null) ? { card, party } : null;
     }
 
-    function available(card) {
-        return buttonReady(card.FindChild('SpectatePlayerButtonPanel'));
+    // A custom HUD can expose a laid-out button without the stock mode class.
+    function exposed(button, mode) {
+        return mode || (button.visible && button.actuallayoutheight > 0);
     }
 
-    function choose(living, watched, partner) {
+    function available(card, mode) {
+        const button = card.FindChild('SpectatePlayerButtonPanel');
+        return buttonReady(button) && exposed(button, mode);
+    }
+
+    function choose(living, watched, partner, mode, now) {
         stage = 'teammate portraits';
         if (partner) {
-            // During the death camera all buttons can be collapsed together.
-            if (living.includes(partner) && portrait(partner) &&
-                (partner === watched || available(partner) || !living.some(available))) {
+            const pending = session.request;
+            const present = living.includes(partner);
+            const populated = present && portrait(partner);
+            if (populated && (partner === watched || available(partner, mode))) {
                 return { card: partner, lane: true };
             }
-            if (living.some(available)) living = living.filter(p => p === watched || available(p));
+            // Portraits can lay out on different frames. Start the grace period
+            // only when another ally could actually receive a click. Keep the
+            // original request so a manual camera change still wins.
+            const ready = living.filter(card => card !== partner && available(card, mode));
+            const planned = pending && pending.target === partner;
+            if (present && (populated || planned) && !session.clicked) {
+                if (ready.length && !session.laneDeadline) {
+                    session.laneDeadline = now + entryWindowMs;
+                    if (session.entryAt === undefined) session.entryAt = now;
+                }
+                if (!ready.length || now < session.laneDeadline) {
+                    const wait = !ready.length ? 'Waiting for spectator mode.' :
+                        populated ? 'Waiting for lane partner button.' : 'Waiting for lane partner portrait.';
+                    return { card: partner, lane: true, wait };
+                }
+            }
+            if (ready.length) living = living.filter(p => p === watched || ready.includes(p));
         }
         const brawl = hudClass(streetBrawl);
         const players = living.map(card => portrait(card, brawl)).filter(Boolean);
@@ -310,6 +334,8 @@
 
         stage = 'watched portrait';
         const watched = watchedCard(living);
+        const mode = hudClass(['spec_mode']);
+        if (session.entryAt === undefined && (mode || watched)) session.entryAt = now;
         const pending = session.request;
         // The first watched marker can be Deadlock's default camera. A
         // change between two living portraits before our retry is a choice.
@@ -330,7 +356,7 @@
             }
             // Only leave an automatic fallback when the lane partner returns.
             if (!session.automatic || !partner || partner === session.following || !living.includes(partner) ||
-                !available(partner) || !portrait(partner)) return;
+                !available(partner, mode) || !portrait(partner)) return;
             follow(null);
         }
         // Hero Sandbox can display portraits in reverse child order.
@@ -338,7 +364,7 @@
         cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
         // Keep priority current while waiting for the button and before a retry.
         if (!pending || (pending.attempts < 2 && now >= pending.nextAt && watched !== pending.target)) {
-            const best = choose(cards.filter(card => living.includes(card)), watched, partner);
+            const best = choose(cards.filter(card => living.includes(card)), watched, partner, mode, now);
             if (!best) return status('Waiting for a populated teammate portrait.');
             if (best.skip) {
                 // Drop even a queued retry. Observe the native camera without clicking.
@@ -353,6 +379,7 @@
                 log('Chose ' + (best.lane ? 'lane partner' : best.party ? 'party member' : 'teammate') +
                     ' in portrait ' + (cards.indexOf(best.card) + 1) + '.');
             }
+            if (best.wait) return status(best.wait);
         }
         stage = 'camera target';
         const request = session.request;
@@ -376,9 +403,7 @@
         stage = 'spectate button';
         const button = request.target.FindChild('SpectatePlayerButtonPanel');
         if (!button || !button.IsValid()) return status('Missing button on portrait ' + slot + '.');
-        // The stock HUD reveals the button in spec_mode. Also accept a
-        // visibly laid out button if a HUD exposes it without that class.
-        if (!hudClass(['spec_mode']) && !(button.visible && button.actuallayoutheight > 0)) {
+        if (!exposed(button, mode)) {
             return status('Waiting for spectator mode.');
         }
         if (!buttonReady(button)) {
@@ -386,17 +411,25 @@
         }
         request.attempts++;
         request.nextAt = now + 1000;
+        // Dispatch before writing click diagnostics. The watched card is the
+        // pre-click snapshot, even if the game switches synchronously.
+        let failed;
+        try {
+            $.DispatchEvent('Activated', button, 'mouse');
+        } catch (error) {
+            failed = failure('Activation failed', error);
+        }
+        if (!session.clicked) {
+            session.clicked = true;
+            log(session.entryAt === undefined ? 'First click attempt via visible button only.' :
+                'First click attempt ' + (now - session.entryAt) + 'ms after first spectator HUD signal.');
+        }
         const detail = 'portrait ' + slot + ' (attempt ' + request.attempts + '/2).';
         log('Before activation / ' + sinceDeath(now) + ' / ' +
             (watched ? 'Watching portrait ' + (cards.indexOf(watched) + 1) + '.' : 'No watched portrait detected.'));
         status('Activating ' + detail);
-        try {
-            $.DispatchEvent('Activated', button, 'mouse');
-            session.result = 'Unconfirmed ' + detail;
-        } catch (error) {
-            session.result = 'Activation failed on ' + detail;
-            log(failure('Activation failed', error) + ' on ' + detail);
-        }
+        session.result = (failed ? 'Activation failed on ' : 'Unconfirmed ') + detail;
+        if (failed) log(failed + ' on ' + detail);
     }
 
     function missingPanel(name) {
@@ -487,7 +520,7 @@
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
         const clock = gameClock();
-        title.text = 'AUTO SPECTATE   /   V10   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
+        title.text = 'AUTO SPECTATE   /   V11   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
@@ -507,6 +540,9 @@
         // frame checks when follow() clears the request or its deadline passes.
         const now = Date.now();
         if (pending.attempts) return now < pending.nextAt ? 0 : 0.15;
+        // Keep checking a staggered layout even outside the usual 3–5s window.
+        if (now < session.laneDeadline ||
+            (session.entryAt !== undefined && now - session.entryAt < entryWindowMs)) return 0;
 
         // The default death camera lasts 4s. Check each Panorama frame around
         // that transition, but let the live button decide when we can click.

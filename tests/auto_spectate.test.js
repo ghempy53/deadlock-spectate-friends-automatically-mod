@@ -315,6 +315,95 @@ test('a collapsed button row during the death camera waits for the partner witho
     assert.doesNotMatch(g.messages.join('\n'), /Ranked by/);
 });
 
+function staggeredLaneEntry() {
+    const g = laneMatch();
+    g.frameMs = 8;
+    const [local, partner, friend, leader, initial, other] = g.cards;
+    [leader, friend, local, partner, initial, other].forEach((p, i) => { p.actualxoffset = i * 88; });
+    g.advance(); // Lock portraits 3 and 4.
+    const button = card => card.FindChild('SpectatePlayerButtonPanel');
+    for (const card of g.cards) button(card).actuallayoutheight = 0;
+    local.classes.add('Dead');
+    g.advance(3900);
+    g.watch(initial); // Portrait 5 is already selected when only 1 and 5 have laid out.
+    g.hud.classes.add('spec_mode');
+    for (const card of [leader, initial]) button(card).actuallayoutheight = 125;
+    g.advance(48);
+    return { g, partner, leader, partnerButton: button(partner) };
+}
+
+test('a late lane button goes straight to portrait 4 without clicking party portrait 1 first', () => {
+    const { g, partnerButton } = staggeredLaneEntry();
+    assert.deepEqual(g.commands, []);
+    assert.match(g.messages.at(-1), /Waiting for lane partner button/);
+    partnerButton.actuallayoutheight = 125;
+    g.advance(g.frameMs);
+    assert.deepEqual(g.commands, [4]);
+    g.advance(2000);
+    assert.deepEqual(g.commands, [4]);
+    assert.doesNotMatch(g.messages.join('\n'), /Ranked by|Chose party member/);
+});
+
+test('a temporarily empty partner portrait keeps the pending choice until it repopulates', () => {
+    const { g, partner, partnerButton } = staggeredLaneEntry();
+    const label = partner.FindChildrenWithClassTraverse('PlayerName')[0];
+    label.text = '';
+    partner.FindChildTraverse('SoulsValue').text = '';
+    partnerButton.actuallayoutheight = 125;
+    g.advance(256);
+    assert.deepEqual(g.commands, []);
+    assert.match(g.messages.at(-1), /Waiting for lane partner portrait/);
+    label.text = 'Back';
+    g.advance(g.frameMs);
+    assert.deepEqual(g.commands, [4]);
+});
+
+test('a manual switch during staggered spectator entry cancels the pending lane choice', () => {
+    const { g, leader, partnerButton } = staggeredLaneEntry();
+    g.watch(leader);
+    partnerButton.actuallayoutheight = 125;
+    g.advance(2000);
+    assert.deepEqual(g.commands, []);
+    assert.ok(leader.BHasClass('SpectatorTarget'));
+});
+
+test('only a usable fallback button starts the lane timeout on a HUD without spec_mode', () => {
+    const g = laneMatch();
+    g.cards[1].FindChild('SpectatePlayerButtonPanel').actuallayoutheight = 0;
+    g.cards[0].classes.add('Dead');
+    g.advance(3900);
+    const button = g.cards[3].FindChild('SpectatePlayerButtonPanel');
+    button.visible = true;
+    button.actuallayoutheight = 125;
+    g.advance(400);
+    assert.deepEqual(g.commands, []);
+    g.advance(g.frameMs);
+    assert.deepEqual(g.commands, [4]);
+    assert.match(g.messages.join('\n'), /First click attempt 400ms/);
+});
+
+test('a partner death or disconnect ends the wait immediately and a stuck button eventually yields', () => {
+    for (const state of ['Dead', 'Disconnected', null]) {
+        const { g, partner } = staggeredLaneEntry();
+        assert.deepEqual(g.commands, []);
+        if (state) partner.classes.add(state);
+        g.advance(state ? g.frameMs : 400);
+        assert.deepEqual(g.commands, [1]);
+    }
+});
+
+test('respawn and 10:00 cancel a lane wait without a delayed click back to the partner', () => {
+    for (const respawn of [true, false]) {
+        const { g, partnerButton } = staggeredLaneEntry();
+        if (respawn) g.respawn();
+        else g.clock.text = '10:00';
+        g.advance(g.frameMs);
+        partnerButton.actuallayoutheight = 125;
+        g.advance(2000);
+        assert.deepEqual(g.commands, respawn ? [] : [1]);
+    }
+});
+
 test('at 10:00 a new selection or a still-waiting click uses scores', () => {
     const g = laneMatch('9:59');
     g.die();
@@ -1030,7 +1119,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v10.',
+        '[Auto Spectate] Loaded. Diagnostics v11.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
@@ -1370,6 +1459,50 @@ test('the first usable spectator frame selects the party ally across all dead po
             assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
         }
     }
+});
+
+test('a ready party leader gets one immediate click before click diagnostics, even over another party ally', () => {
+    for (const tied of [true, false]) {
+        const g = match(['Leader', 'InParty'], ['Initial', 'InParty'], ['Third', 'InParty'], ['A'], ['B']);
+        scores(g.cards[1], tied ? '5' : '9', '23k');
+        scores(g.cards[2], '5', '18k');
+        scores(g.cards[3], '3', '25k');
+        g.cards[0].classes.add('Dead');
+        g.advance(3900);
+        g.watch(g.cards[2]);
+        g.hud.classes.add('spec_mode');
+        const activate = g.$.DispatchEvent;
+        let before;
+        g.$.DispatchEvent = (...args) => {
+            before = g.messages.slice();
+            activate(...args);
+            g.watch(g.cards[1]);
+        };
+        g.advance(g.frameMs);
+        assert.deepEqual(g.commands, [2]);
+        assert.doesNotMatch(before.join('\n'), /Before activation|Activating|First click/);
+        assert.match(g.messages.join('\n'), /First click attempt 0ms/);
+        assert.match(g.messages.join('\n'), /Before activation .*Watching portrait 3/);
+        g.advance(2000);
+        assert.deepEqual(g.commands, [2]);
+    }
+});
+
+test('late spectator entry follows the first usable frame even after the usual death camera window', () => {
+    const g = match(['Amy'], ['Sam', 'InParty']);
+    g.frameMs = 8;
+    const button = g.cards[2].FindChild('SpectatePlayerButtonPanel');
+    button.actuallayoutheight = 0;
+    g.cards[0].classes.add('Dead');
+    g.advance(5500);
+    g.watch(g.cards[1]);
+    g.hud.classes.add('spec_mode');
+    g.advance(150);
+    assert.deepEqual(g.commands, []);
+    button.actuallayoutheight = 125;
+    g.advance(g.frameMs);
+    assert.deepEqual(g.commands, [3]);
+    assert.match(g.messages.join('\n'), /First click attempt [1-9]\d*ms/);
 });
 
 test('a quick manual switch back to the initial player survives the retry deadline', () => {
