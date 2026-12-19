@@ -6,12 +6,13 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v9.');
+    log('Loaded. Diagnostics v10.');
     const root = $.GetContextPanel();
     const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
         'connectedToHideout', 'InHideout', 'HideoutViewing',
         'inPostGame', 'GameStatePostGame', 'GameStatePostGamePlayOfTheGame'];
-    const noLanes = ['gStreetBrawl', 'gamemode_streetbrawl', 'gPVE', 'connectedToHeroTesting',
+    const streetBrawl = ['gStreetBrawl', 'gamemode_streetbrawl'];
+    const noLanes = [...streetBrawl, 'gPVE', 'connectedToHeroTesting',
         'connectedToTutorial', 'GameStatePreGameWait'];
     const instance = {};
     root.__autoSpectate = instance;
@@ -169,7 +170,7 @@
             button.enabled !== false && button.actuallayoutheight !== 0;
     }
 
-    function portrait(card) {
+    function portrait(card, brawl = false) {
         let populated = false;
         let party = card.BHasClass('InParty');
         try {
@@ -180,7 +181,7 @@
             optionalFailure('player name', error);
         }
         // Empty slots can have placeholder kills. Names only establish occupancy.
-        return party || populated || readSouls(card) !== null ? { card, party } : null;
+        return party || populated || (!brawl && readSouls(card) !== null) ? { card, party } : null;
     }
 
     function available(card) {
@@ -197,31 +198,39 @@
             }
             if (living.some(available)) living = living.filter(p => p === watched || available(p));
         }
-        const players = living.map(portrait).filter(Boolean);
+        const brawl = hudClass(streetBrawl);
+        const players = living.map(card => portrait(card, brawl)).filter(Boolean);
         const party = players.filter(p => p.party);
         const group = party.length ? party : players;
         stage = 'teammate ranking';
         for (const player of group) {
             player.kills = readKills(player.card);
-            player.souls = readSouls(player.card);
+            if (!brawl) player.souls = readSouls(player.card);
         }
         let leaders = group;
         let reason;
         // Compare each stat across the remaining contenders. A missing value
         // is unknown, and a real zero is a valid score.
-        for (const key of ['kills', 'souls']) {
+        for (const key of brawl ? ['kills'] : ['kills', 'souls']) {
             if (leaders.length < 2) break;
             if (leaders.some(p => p[key] === null)) continue;
             const highest = Math.max(...leaders.map(p => p[key]));
             leaders = leaders.filter(p => p[key] === highest);
             if (leaders.length === 1) reason = key;
         }
+        if (brawl && leaders.length > 1) {
+            return { skip: leaders.some(p => p.kills === null) ?
+                'Street Brawl. Kill counts unavailable. No automatic selection.' :
+                'Street Brawl. Top kills tied. No automatic selection.' };
+        }
         // Keep a tied leader on screen. Filtering preserves left-to-right order.
         const best = leaders.find(p => p.card === watched) || leaders[0];
         if (!best) return null;
         if (!session.request || session.request.target !== best.card) {
             log('Living teammates ' + living.length + '. InParty ' + party.length + '.');
-            if (reason) {
+            if (brawl && reason) {
+                log('Street Brawl. Ranked by kills. Kills ' + best.kills + '.');
+            } else if (reason) {
                 log('Ranked by ' + reason + '. Kills ' + (best.kills === null ? 'unavailable' : best.kills) +
                     '. Souls ' + (best.souls === null ? 'unavailable' : best.souls) + '.');
             } else if (leaders.length > 1) {
@@ -331,6 +340,13 @@
         if (!pending || (pending.attempts < 2 && now >= pending.nextAt && watched !== pending.target)) {
             const best = choose(cards.filter(card => living.includes(card)), watched, partner);
             if (!best) return status('Waiting for a populated teammate portrait.');
+            if (best.skip) {
+                // Drop even a queued retry. Observe the native camera without clicking.
+                follow(watched);
+                status(best.skip);
+                session.result = lastStatus;
+                return;
+            }
             if (!pending || pending.target !== best.card) {
                 session.request = { target: best.card, baseline: watched,
                     attempts: pending ? pending.attempts : 0, nextAt: 0 };
@@ -471,7 +487,7 @@
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
         const clock = gameClock();
-        title.text = 'AUTO SPECTATE   /   V9   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
+        title.text = 'AUTO SPECTATE   /   V10   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');

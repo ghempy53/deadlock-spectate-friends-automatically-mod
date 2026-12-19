@@ -332,7 +332,7 @@ test('at 10:00 a new selection or a still-waiting click uses scores', () => {
 });
 
 test('mode exclusions, nonstandard teams and invalid clocks retain score selection', () => {
-    for (const mode of ['gStreetBrawl', 'gamemode_streetbrawl', 'gPVE', 'connectedToHeroTesting', 'connectedToTutorial']) {
+    for (const mode of ['gPVE', 'connectedToHeroTesting', 'connectedToTutorial']) {
         const g = laneMatch();
         g.hud.classes.add(mode);
         g.die();
@@ -346,6 +346,120 @@ test('mode exclusions, nonstandard teams and invalid clocks retain score selecti
     const h = laneMatch('2:65');
     h.die();
     assert.deepEqual(h.commands, [4]);
+});
+
+test('both Street Brawl markers bypass lane and soul priority, even with six allied portraits', () => {
+    for (const marker of ['gStreetBrawl', 'gamemode_streetbrawl']) {
+        const g = laneMatch();
+        (marker === 'gStreetBrawl' ? g.top : g.hud).classes.add(marker);
+        g.die();
+        g.advance(5000);
+        assert.deepEqual(g.commands, [], marker); // Two party members have five kills and different souls.
+        const log = g.messages.join('\n');
+        assert.match(log, /Street Brawl\. Top kills tied\. No automatic selection/);
+        assert.doesNotMatch(log, /lane partner|Ranked by|Chose |Activating|leftmost/i);
+    }
+});
+
+test('Street Brawl compares kills inside the party first, then among other living allies', () => {
+    const g = match(['Amy', 'InParty'], ['Ben', 'InParty'], ['Zoe']);
+    g.top.classes.add('gStreetBrawl');
+    scores(g.cards[1], '2', '23k');
+    scores(g.cards[2], '3', '12k');
+    scores(g.cards[3], '9', '45k');
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+    assert.match(g.messages.join('\n'), /Street Brawl\. Ranked by kills\. Kills 3\./);
+    g.cards[2].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 2]);
+    g.cards[1].classes.add('Disconnected');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 2, 4]);
+});
+
+test('Street Brawl never reads souls, including for an empty slot or a tie below the lead', () => {
+    const g = match(['Amy'], ['Ben'], ['Zoe'], ['{s:player_name}']);
+    g.hud.classes.add('gamemode_streetbrawl');
+    let reads = 0;
+    ['3', '3', '10', '99'].forEach((kills, i) => {
+        const { soulLabel } = scores(g.cards[i + 1], kills, '1k');
+        Object.defineProperty(soulLabel, 'text', { get() { reads++; return '99k'; } });
+    });
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+    g.cards[3].classes.add('Dead');
+    g.advance(3000);
+    assert.deepEqual(g.commands, [4]);
+    assert.match(g.messages.at(-1), /Top kills tied/);
+    assert.equal(reads, 0);
+    assert.doesNotMatch(g.messages.join('\n'), /souls/i);
+});
+
+test('a zero-kill Street Brawl tie leaves native and manual spectating alone', () => {
+    const g = match(['Amy'], ['Zoe'], ['Ben']);
+    g.top.classes.add('gStreetBrawl');
+    const a = scores(g.cards[1], '0', '50k');
+    scores(g.cards[2], '0', '10k');
+    scores(g.cards[3], '0', '11k');
+    g.watch(g.cards[3]);
+    g.die();
+    g.watch(g.cards[2]);
+    g.advance();
+    a.killLabel.text = '1';
+    g.advance(3000);
+    assert.deepEqual(g.activations, []);
+    g.cards[2].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [2]);
+});
+
+test('a Street Brawl tie cancels an earlier choice before the button opens or a retry runs', () => {
+    for (const clicked of [false, true]) {
+        const g = match(['Zoe'], ['Amy']);
+        g.top.classes.add('gStreetBrawl');
+        g.confirm = false;
+        scores(g.cards[1], '4', '9k');
+        const a = scores(g.cards[2], '3', '21k');
+        g.cards[0].classes.add('Dead');
+        if (clicked) g.hud.classes.add('spec_mode');
+        g.advance(450);
+        assert.ok(g.messages.some(m => m.includes('Chose teammate')));
+        a.killLabel.text = '4';
+        g.hud.classes.add('spec_mode');
+        g.advance(5000);
+        assert.deepEqual(g.commands, clicked ? [2] : []);
+        assert.equal(g.messages.filter(m => m.includes('Top kills tied')).length, 1);
+        g.respawn();
+        assert.match(g.messages.join('\n'), /Last death .*Top kills tied/);
+    }
+});
+
+test('Street Brawl waits for comparable kills when there are multiple contenders', () => {
+    const g = match(['Amy'], ['Zoe']);
+    g.hud.classes.add('gamemode_streetbrawl');
+    scores(g.cards[1], '4', '16k');
+    const z = scores(g.cards[2], '{i:kills}', '12k');
+    g.die();
+    assert.deepEqual(g.commands, []);
+    assert.match(g.messages.at(-1), /Kill counts unavailable/);
+    z.killLabel.text = '5';
+    g.advance();
+    assert.deepEqual(g.commands, [3]);
+});
+
+test('leaving Street Brawl restores lane and soul decisions in a standard match on the same HUD', () => {
+    const g = laneMatch();
+    g.top.classes.add('gStreetBrawl');
+    g.die();
+    g.respawn();
+    g.top.classes.delete('gStreetBrawl');
+    g.die();
+    g.respawn();
+    g.clock.text = '10:00';
+    g.die();
+    assert.deepEqual(g.commands, [2, 4]);
+    assert.match(g.messages.join('\n'), /Ranked by souls/);
 });
 
 test('prefers total kills over souls, streaks and alphabetical position with Tab closed', () => {
@@ -916,7 +1030,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v9.',
+        '[Auto Spectate] Loaded. Diagnostics v10.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
