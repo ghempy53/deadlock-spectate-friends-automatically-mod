@@ -1221,11 +1221,51 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v12.',
+        '[Auto Spectate] Loaded. Diagnostics v13.',
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
-        '[Auto Spectate] Status after 8s. HUD ready. Local player alive. Team portraits 3.'
+        '[Auto Spectate] Loaded. Diagnostics v13. Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
     assert.deepEqual(g.commands, []);
+});
+
+test('Hideout reports the version before portraits load and keeps it in the delayed summary', () => {
+    const g = match();
+    g.messages.length = 0; // The initial script message scrolled out of F7.
+    g.top.children = [];
+    g.hud.classes.add('connectedToHideout');
+    g.advance(300);
+    assert.deepEqual(g.messages, [
+        '[Auto Spectate] Loaded. Diagnostics v13. Paused during connectedToHideout.'
+    ]);
+    g.advance(60000);
+    assert.equal(g.messages.length, 2);
+    assert.equal(g.messages[1],
+        '[Auto Spectate] Loaded. Diagnostics v13. Status after 8s. Paused during connectedToHideout.');
+    assert.deepEqual(g.commands, []);
+});
+
+test('each Hideout state reports the version on entry even after startup', () => {
+    const g = match(['Amy']);
+    g.advance(10000);
+    for (const state of ['InHideout', 'HideoutViewing', 'connectedToHideout']) {
+        g.messages.length = 0;
+        g.hud.classes.add(state);
+        g.advance(10000);
+        assert.deepEqual(g.messages, ['[Auto Spectate] Loaded. Diagnostics v13. Paused during ' + state + '.']);
+        g.hud.classes.delete(state);
+        g.advance();
+        assert.match(g.messages.at(-1), /HUD ready/);
+    }
+    assert.deepEqual(g.commands, []);
+});
+
+test('the eight-second summary stays silent while spectating', () => {
+    const g = match(['Amy']);
+    g.die();
+    g.advance(10000);
+    assert.deepEqual(g.commands, [2]);
+    assert.equal(g.messages.filter(m => m.includes('Loaded. Diagnostics')).length, 1);
+    assert.doesNotMatch(g.messages.join('\n'), /Status after 8s/);
 });
 
 test('startup identifies missing HUD panels, empty portraits and missing local player', () => {
@@ -1515,7 +1555,7 @@ test('the transition out of the Hideout reuses the root without a stale camera s
     g.hud.classes.add('connectedToHideout');
     g.die();
     assert.deepEqual(g.commands, []);
-    assert.match(detail.text, /Paused during connectedToHideout/);
+    assert.equal(detail.text, 'Paused during connectedToHideout.');
     g.respawn();
     g.hud.classes.delete('connectedToHideout');
     g.advance();
