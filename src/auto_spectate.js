@@ -6,10 +6,11 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    log('Loaded. Diagnostics v12.');
+    const loaded = 'Loaded. Diagnostics v13.';
+    log(loaded);
     const root = $.GetContextPanel();
-    const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive',
-        'connectedToHideout', 'InHideout', 'HideoutViewing',
+    const hideout = ['connectedToHideout', 'InHideout', 'HideoutViewing'];
+    const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive', ...hideout,
         'inPostGame', 'GameStatePostGame', 'GameStatePostGamePlayOfTheGame'];
     const streetBrawl = ['gStreetBrawl', 'gamemode_streetbrawl'];
     const entryWindowMs = 400;
@@ -43,8 +44,8 @@
     }
 
     // A single polling state can last for minutes. Log only transitions.
-    function status(message) {
-        if (message !== lastStatus) log(message);
+    function status(message, prefix = '') {
+        if (message !== lastStatus) log(prefix + message);
         lastStatus = message;
     }
 
@@ -503,6 +504,16 @@
             session = null;
             return status('Older Auto Spectate detected. Disable the older VPK.');
         }
+        // Hideout can be ready before the roster. The first F7 line may have
+        // scrolled away by then, so include the version on the transition.
+        stage = 'player state';
+        const paused = hudClass(excluded);
+        if (paused) {
+            if (paused !== 'deathReplayActive') lane = null;
+            lastResult = '';
+            session = null;
+            return status('Paused during ' + paused + '.', hideout.includes(paused) ? loaded + ' ' : '');
+        }
         stage = 'team portraits';
         const { cards, local, waiting } = readTeam();
         if (waiting) {
@@ -510,12 +521,11 @@
             return status(waiting);
         }
         stage = 'player state';
-        const paused = hudClass(excluded);
-        if (paused || local.BHasClass('Disconnected')) {
-            if (paused !== 'deathReplayActive') lane = null;
+        if (local.BHasClass('Disconnected')) {
+            lane = null;
             lastResult = '';
             session = null;
-            return status(paused ? 'Paused during ' + paused + '.' : 'Local player disconnected.');
+            return status('Local player disconnected.');
         }
         stage = 'lane partner';
         const partner = lanePartner(cards, local);
@@ -560,7 +570,7 @@
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
         const clock = gameClock();
-        title.text = 'AUTO SPECTATE   /   V12   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
+        title.text = 'AUTO SPECTATE   /   V13   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
@@ -609,6 +619,6 @@
     // Repeat startup state once after noisy loading logs. A death already
     // produces more useful diagnostics, so don't repeat camera events.
     $.Schedule(8, () => {
-        if (active() && !session) log('Status after 8s. ' + (hudError ? 'Waiting for HUD recovery.' : lastStatus));
+        if (active() && !session) log(loaded + ' Status after 8s. ' + (hudError ? 'Waiting for HUD recovery.' : lastStatus));
     });
 })();

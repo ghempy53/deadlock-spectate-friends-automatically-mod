@@ -21,7 +21,7 @@ If an earlier Sandbox Check showed no panel, **leave Deadlock closed or running 
 The checker reads the search order from `gameinfo.gi`, scans the numbered VPK indexes and relevant loose files in `game/citadel/custom` and `game/citadel/addons`, and checks Auto Spectate against known SHA-256 hashes. It also checks slot 92 for a wrong file or double extension. It does not modify anything, contact a server or inspect the running game.
 
 - **Sandbox Check v2** used the top bar. An earlier provider under `OVERLAP [Top bar]` can explain a missing badge and startup message. A stylesheet alone cannot replace a layout.
-- **Sandbox Check v3–v12** use `base_hud.vxml_c`. If you see **HOLD**, an unknown build or an unexpected filename, resolve the reported issue before launching. Keep any unrelated VPKs intact.
+- **Sandbox Check v3–v13** use `base_hud.vxml_c`. If you see **HOLD**, an unknown build or an unexpected filename, resolve the reported issue before launching. Keep any unrelated VPKs intact.
 - The checker lists numbered providers by [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58). This reports disk contents. Only a running game can establish which resources it loaded.
 
 ## Install one version
@@ -33,13 +33,13 @@ The checker reads the search order from `gameinfo.gi`, scans the numbered VPK in
 
 ## Test in Sandbox without friends
 
-With **Sandbox Check v12** installed, enter Hero Sandbox and look below the top center of the HUD. You can check startup without dying.
+With **Sandbox Check v13** installed, enter Hero Sandbox and look below the top center of the HUD. You can check startup without dying.
 
 | What you see | What it means |
 | --- | --- |
 | No panel | Stop here. Check the installed hash, search paths and base HUD conflicts. |
-| Amber `V12 / LAYOUT ONLY` persists | The layout appeared but the script hasn't updated the panel. |
-| `V12 / RUNNING` with advancing seconds | The script is updating the display. An additional match clock confirms it read the top bar. |
+| Amber `V13 / LAYOUT ONLY` persists | The layout appeared but the script hasn't updated the panel. |
+| `V13 / RUNNING` with advancing seconds | The script is updating the display. An additional match clock confirms it read the top bar. |
 | `Waiting for…` | The second line identifies the missing panel or state, even if the top bar is absent. |
 | `HUD ready. Local player alive.` | The script found your portrait. |
 
@@ -64,11 +64,11 @@ A friendly bot tests teammate selection. Party priority needs a party marker. Sw
 
 ## Reading the F7 console
 
-After the match, open F7 and search for `[Auto Spectate]`. Both versions record the same events. Each completed death ends with one `Last death` summary when the HUD shows you alive again.
+In the Hideout, open F7 and search for `[Auto Spectate]`. Both VPKs print `Loaded. Diagnostics v13.` when the HUD script starts and again when it detects the Hideout. The eight-second startup summary also includes the version. During a match, look for one `Last death` summary per respawn.
 
 | Message | What it tells you |
 | --- | --- |
-| `Loaded. Diagnostics v12.` | This version of the script started. |
+| `Loaded. Diagnostics v13.` | This version of the script started. |
 | `Waiting for…` | The message identifies the missing HUD panel, local player marker, teammate portrait or other condition. |
 | `HUD ready. Local player alive.` | The script found your portrait and is watching for a death. |
 | `Lane partner locked. Local portrait 3. Partner portrait 4.` | The mod remembered your lane pair. Check the two allied positions at 1:00, including dead teammates. |
@@ -91,7 +91,7 @@ For example, `Last death / 10.5s / Confirmed portrait 4 via SpectatorTarget.` me
 
 Built for [Deadlock client 6913](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). The [base HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/base_hud.xml) contains the game HUD, which [owns the top bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud.xml#L244). A [community playtest on an earlier client](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) found that map loads rebuild the top bar. The mod discards pending camera actions when the bar changes. Mods that replace the base HUD can still conflict. A Street Brawl test of v5 confirmed teammate selection and switching after the watched teammate died. V6 ignores names left on a [collapsed spectator bar](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/hud.css#L2264-L2274) between deaths. V7 playtests confirmed party priority, fallback after the party member died and manual switching. One Street Brawl death briefly showed a different teammate before the switch.
 
-V12 checks the [portrait button](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L461-L471) every [HUD frame](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/scripts/async.js#L5-L17) from 3 to 5 seconds after death detection while waiting to spectate. It also checks each frame for 400 ms after detecting spectator mode or a watched ally while waiting for a button, and for up to a second after a click to catch quick manual switches. Deadlock can display its own camera before the first button becomes usable.
+V13 checks the [portrait button](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L461-L471) every [HUD frame](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/scripts/async.js#L5-L17) from 3 to 5 seconds after death detection while waiting to spectate. It also checks each frame for 400 ms after detecting spectator mode or a watched ally while waiting for a button, and for up to a second after a click to catch quick manual switches. Deadlock can display its own camera before the first button becomes usable.
 
 Auto Spectate reads [kills](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L86-L98) and [souls](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L29-L32) from each portrait. [Street Brawl](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L2253-L2256) skips the souls label entirely. The game can hide those labels. To check live values, leave Tab closed until the camera settles, then compare the scoreboard with the `Ranked by` line in F7.
 
