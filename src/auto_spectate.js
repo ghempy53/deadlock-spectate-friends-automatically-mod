@@ -6,14 +6,16 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const loaded = 'Loaded. Diagnostics v13.';
+    const version = 'v14';
+    const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
     const hideout = ['connectedToHideout', 'InHideout', 'HideoutViewing'];
-    const excluded = ['TeamSpectator', 'replay_playback', 'deathReplayActive', ...hideout,
+    const excluded = ['TeamSpectator', 'replay_playback', ...hideout,
         'inPostGame', 'GameStatePostGame', 'GameStatePostGamePlayOfTheGame'];
     const streetBrawl = ['gStreetBrawl', 'gamemode_streetbrawl'];
     const entryWindowMs = 400;
+    const rosterGraceMs = 500;
     const noLanes = [...streetBrawl, 'gPVE', 'connectedToHeroTesting',
         'connectedToTutorial', 'GameStatePreGameWait'];
     const instance = {};
@@ -141,7 +143,8 @@
             return null;
         }
         const clock = gameClock();
-        if (!clock) return lane && lane.partner;
+        // Distinguish an unreadable clock from a known score-only matchup.
+        if (!clock) return undefined;
         const [minutes, seconds] = clock.split(':');
         const elapsed = Number(minutes) * 60 + Number(seconds);
         if (elapsed >= 600) {
@@ -205,20 +208,24 @@
             if (populated && (partner === watched || available(partner, mode))) {
                 return { card: partner, lane: true };
             }
+            // Keep the same retry when a return to the partner is interrupted.
+            // Reselecting the living fallback here would grant two fresh clicks.
+            const planned = pending && pending.target === partner;
+            const wait = populated ? 'Waiting for lane partner button.' : 'Waiting for lane partner portrait.';
+            if (planned && pending.clicked && living.includes(pending.returnFrom || pending.baseline)) {
+                return { card: partner, lane: true, wait };
+            }
             // Portraits can lay out on different frames. Start the grace period
             // only when another ally could actually receive a click. Keep the
             // original request so a manual camera change still wins.
             const ready = living.filter(card => card !== partner && available(card, mode));
-            const planned = pending && pending.target === partner;
             if (present && (populated || planned) && !session.clicked) {
                 if (ready.length && !session.laneDeadline) {
                     session.laneDeadline = now + entryWindowMs;
                     if (session.entryAt === undefined) session.entryAt = now;
                 }
                 if (!ready.length || now < session.laneDeadline) {
-                    const wait = !ready.length ? 'Waiting for spectator mode.' :
-                        populated ? 'Waiting for lane partner button.' : 'Waiting for lane partner portrait.';
-                    return { card: partner, lane: true, wait };
+                    return { card: partner, lane: true, wait: ready.length ? wait : 'Waiting for spectator mode.' };
                 }
             }
             if (ready.length) living = living.filter(p => p === watched || ready.includes(p));
@@ -336,7 +343,7 @@
 
     function update(cards, local, partner) {
         const now = Date.now();
-        if (!session || session.local !== local) {
+        if (!session) {
             status('Local death detected.');
             lastResult = '';
             session = { local, startedAt: now,
@@ -378,16 +385,25 @@
         const mode = hudClass(['spec_mode']);
         if (session.entryAt === undefined && (mode || watched)) session.entryAt = now;
         const pending = session.request;
+        // Give a transient GameTime failure one more poll before relying on
+        // the saved lane (or scores). Still observe manual switches immediately.
+        const waitForClock = partner === undefined && !session.missingClock;
+        session.missingClock = partner === undefined;
+        if (session.missingClock) partner = lane && lane.partner;
         // The first watched marker can be Deadlock's default camera. A
-        // change between two living portraits before our retry is a choice.
-        if (pending && watched && watched !== pending.target) {
-            if (pending.baseline && pending.baseline !== watched && living.indexOf(pending.baseline) >= 0) {
+        // change between two living portraits while waiting is a choice.
+        const before = pending ? pending.baseline : session.clockBaseline;
+        session.clockBaseline = waitForClock && !pending && !session.following ? watched : null;
+        if (watched && (!pending || watched !== pending.target)) {
+            if (before && before !== watched && living.includes(before)) {
                 status('Camera changed to another living teammate. Following that choice.');
                 session.result = lastStatus;
                 return follow(watched);
             }
-            pending.baseline = watched;
+            if (pending) pending.baseline = watched;
         }
+        const returnFrom = session.following;
+        const baseline = watched || (session.verified ? returnFrom : null);
         if (session.following) {
             if (watched && (watched !== session.following || !session.verified)) {
                 status(watched === session.following ? 'HUD confirmed the target after retries stopped.' :
@@ -396,10 +412,11 @@
                 return follow(watched, { automatic: watched === session.following && session.automatic });
             }
             // Only leave an automatic fallback when the lane partner returns.
-            if (!session.automatic || !partner || partner === session.following || !living.includes(partner) ||
+            if (waitForClock || !session.automatic || !partner || partner === session.following || !living.includes(partner) ||
                 !available(partner, mode) || !portrait(partner)) return;
             follow(null);
         }
+        if (waitForClock && (!pending || watched !== pending.target)) return;
         // Hero Sandbox can display portraits in reverse child order.
         stage = 'portrait order';
         cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
@@ -415,7 +432,7 @@
                 return;
             }
             if (!pending || pending.target !== best.card) {
-                session.request = { target: best.card, baseline: watched,
+                session.request = { target: best.card, baseline, returnFrom,
                     attempts: pending ? pending.attempts : 0, nextAt: 0 };
                 log('Chose ' + (best.lane ? 'lane partner' : best.party ? 'party member' : 'teammate') +
                     ' in portrait ' + (cards.indexOf(best.card) + 1) + '.');
@@ -427,7 +444,7 @@
         const slot = cards.indexOf(request.target) + 1;
         if (watched === request.target) {
             const source = watched.BHasClass('SpectatorTarget') ? 'SpectatorTarget' : 'spectate bar';
-            status((request.attempts ? 'Confirmed' : 'Already watching') + ' portrait ' + slot +
+            status((request.clicked ? 'Confirmed' : 'Already watching') + ' portrait ' + slot +
                 ' via ' + source + '.');
             session.result = lastStatus;
             return follow(watched, { automatic: true });
@@ -451,6 +468,7 @@
             return status('Button unavailable on portrait ' + slot + '.');
         }
         request.attempts++;
+        request.clicked = true;
         request.nextAt = now + 1000;
         // Dispatch before writing click diagnostics. The watched card is the
         // pre-click snapshot, even if the game switches synchronously.
@@ -481,6 +499,16 @@
         status('Waiting for ' + name + '.');
     }
 
+    function pauseDeath(message, replay = false) {
+        if (session) {
+            // Restore the current display without logging the last click twice.
+            if (!session.resumeStatus) session.resumeStatus = lastStatus;
+            if (replay) session.rosterDeadline = 0;
+            else if (!session.rosterDeadline) session.rosterDeadline = Date.now() + rosterGraceMs;
+        }
+        status(message);
+    }
+
     function pollHud() {
         stage = 'top bar';
         // Follow the short stock path each time. A detached panel can still
@@ -509,18 +537,25 @@
         stage = 'player state';
         const paused = hudClass(excluded);
         if (paused) {
-            if (paused !== 'deathReplayActive') lane = null;
+            lane = null;
             lastResult = '';
             session = null;
             return status('Paused during ' + paused + '.', hideout.includes(paused) ? loaded + ' ' : '');
         }
+        // A death replay only suspends this death. Preserve the original
+        // start time, camera choice and any attempts already spent.
+        if (hudClass(['deathReplayActive'])) return pauseDeath('Paused during deathReplayActive.', true);
         stage = 'team portraits';
         const { cards, local, waiting } = readTeam();
-        if (waiting) {
-            session = null;
-            return status(waiting);
-        }
+        if (session && session.rosterDeadline && Date.now() >= session.rosterDeadline) session = null;
+        if (waiting) return pauseDeath(waiting);
         stage = 'player state';
+        if (session && session.local !== local) session = null;
+        if (session && session.resumeStatus) {
+            lastStatus = session.resumeStatus;
+            session.resumeStatus = '';
+            session.rosterDeadline = 0;
+        }
         if (local.BHasClass('Disconnected')) {
             lane = null;
             lastResult = '';
@@ -549,7 +584,7 @@
     let lastDisplay = '';
     const startedAt = Date.now();
     function gameClock() {
-        if (!bar || hudError) return '';
+        if (!bar) return '';
         try {
             const label = bar.FindChildTraverse('GameTime');
             const time = (label && label.text || '').trim();
@@ -569,8 +604,9 @@
         const title = box.FindChild('ASCheckTitle');
         const detail = box.FindChild('ASCheckDetail');
         if (!title || !detail) return;
-        const clock = gameClock();
-        title.text = 'AUTO SPECTATE   /   V13   /   RUNNING   /   ' + seconds + 's' + (clock ? '   /   ' + clock : '');
+        const clock = hudError ? '' : gameClock();
+        title.text = 'AUTO SPECTATE   /   ' + version.toUpperCase() + '   /   RUNNING   /   ' +
+            seconds + 's' + (clock ? '   /   ' + clock : '');
         detail.text = state || 'Reading the top bar';
         title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
         const result = box.FindChild('ASCheckResult');
@@ -584,7 +620,7 @@
     function pollDelay() {
         if (!session) return 0.3;
         const pending = session.request;
-        if (!pending || hudError) return 0.15;
+        if (session.resumeStatus || !pending || hudError) return 0.15;
 
         // Catch even a brief confirmation before a manual switch. Stop the
         // frame checks when follow() clears the request or its deadline passes.

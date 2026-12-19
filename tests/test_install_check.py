@@ -1,6 +1,7 @@
 """Offline regression tests for the Windows install checker. Requires pwsh or powershell."""
 
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -10,6 +11,8 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "tools" / "Check-AutoSpectate.ps1"
+SOURCE = (ROOT / "src" / "auto_spectate.js").read_text(encoding="utf-8")
+VERSION, = re.findall(r"^\s*const version = '(v[0-9]+)';", SOURCE, re.MULTILINE)
 SHELL = shutil.which("powershell.exe") or shutil.which("pwsh")
 SANDBOX = (ROOT / "auto-spectate-sandbox-check.vpk").read_bytes()
 STANDARD = (ROOT / "auto-spectate.vpk").read_bytes()
@@ -61,7 +64,7 @@ class InstallCheck(unittest.TestCase):
         (self.custom / "pak77_dir.vpk").write_bytes(vpk(TOP))
         (self.addons / "pak01_dir.vpk").write_bytes(vpk("panorama/styles/citadel_hud_top_bar.vcss_c"))
         out = self.scan()
-        self.assertIn("addons/pak92_dir.vpk = Sandbox Check v13", out)
+        self.assertIn(f"addons/pak92_dir.vpk = Sandbox Check {VERSION}", out)
         self.assertIn("Found [Top bar] = custom/pak77_dir.vpk", out)
         self.assertIn("Found [Top bar CSS]", out)
         self.assertNotIn("OVERLAP", out)
@@ -85,7 +88,7 @@ class InstallCheck(unittest.TestCase):
     def test_standard_has_no_badge(self):
         self.target.write_bytes(STANDARD)
         out = self.scan()
-        self.assertIn("Standard v13", out)
+        self.assertIn(f"Standard {VERSION}", out)
         self.assertIn("No verified Sandbox Check", out)
 
     def test_double_extension_and_truncated_index(self):

@@ -7,6 +7,9 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = readFileSync(join(__dirname, '../src/auto_spectate.js'), 'utf8');
+const version = source.match(/^\s*const version = '(v\d+)';/m)?.[1];
+assert.ok(version, 'the HUD script must declare its release version');
+const loaded = '[Auto Spectate] Loaded. Diagnostics ' + version + '.';
 
 class Panel {
     constructor(parent, id, paneltype = 'Panel', ...classes) {
@@ -249,6 +252,86 @@ test('an unconfirmed fallback does not block a returning partner or cause endles
     assert.deepEqual(g.commands, [4, 4, 2, 2]);
 });
 
+test('an ignored partner return stays bounded across button changes until the watched fallback dies', () => {
+    const g = laneMatch('3:00');
+    const button = g.cards[1].FindChild('SpectatePlayerButtonPanel');
+    button.enabled = false;
+    g.die();
+    g.advance();
+    assert.deepEqual(g.commands, [4]);
+    assert.ok(g.cards[3].BHasClass('SpectatorTarget'));
+
+    g.confirm = false;
+    for (let i = 0; i < 5; i++) {
+        button.enabled = true;
+        g.advance(300);
+        button.enabled = false;
+        g.advance(1200);
+    }
+    assert.deepEqual(g.commands, [4, 2, 2]);
+    g.confirm = true;
+    g.cards[3].classes.add('Dead');
+    g.advance(2000);
+    assert.deepEqual(g.commands, [4, 2, 2, 3]);
+});
+
+test('reranking to the already watched ally does not confirm a click sent to someone else', () => {
+    const g = laneMatch('12:00');
+    g.watch(g.cards[2]);
+    g.confirm = false;
+    g.die();
+    assert.deepEqual(g.commands, [4]);
+    g.cards[2].FindChildrenWithClassTraverse('kills')[0].text = '15';
+    g.advance(2500);
+    g.respawn();
+    assert.deepEqual(g.commands, [4]);
+    assert.match(g.messages.join('\n'), /Last death .*Already watching portrait 3/);
+    assert.doesNotMatch(g.messages.join('\n'), /Confirmed portrait 3/);
+});
+
+for (const confirmed of [true, false]) {
+    test('a missing camera marker cannot restart a partner return from a ' +
+         (confirmed ? 'confirmed' : 'presumed') + ' fallback', () => {
+        const g = laneMatch('3:00');
+        g.frameMs = 8;
+        g.confirm = confirmed;
+        const button = g.cards[1].FindChild('SpectatePlayerButtonPanel');
+        button.enabled = false;
+        g.die();
+        g.advance(3000);
+        g.confirm = false;
+        g.watch(null);
+        for (let i = 0; i < 5; i++) {
+            button.enabled = true;
+            g.advance(300);
+            button.enabled = false;
+            g.advance(1200);
+        }
+        assert.deepEqual(g.commands, confirmed ? [4, 2, 2] : [4, 4, 2, 2]);
+    });
+}
+
+test('a partner retry waits for a populated portrait and respects a switch after a missing marker', () => {
+    const g = laneMatch('3:00');
+    const button = g.cards[1].FindChild('SpectatePlayerButtonPanel');
+    button.enabled = false;
+    g.die();
+    g.confirm = false;
+    g.watch(null);
+    button.enabled = true;
+    g.advance(300);
+    const name = g.cards[1].FindChildrenWithClassTraverse('PlayerName')[0];
+    name.text = '{s:player_name}';
+    g.cards[1].FindChildTraverse('SoulsValue').text = '{s:gold}';
+    g.advance(2000);
+    assert.deepEqual(g.commands, [4, 2]);
+    g.watch(g.cards[4]);
+    name.text = 'Zoe';
+    g.advance(2500);
+    assert.deepEqual(g.commands, [4, 2]);
+    assert.match(g.messages.at(-1), /Camera changed/);
+});
+
 test('the lane snapshot survives a death replay and resets between matches', () => {
     const g = laneMatch();
     g.advance();
@@ -418,6 +501,52 @@ test('at 10:00 a new selection or a still-waiting click uses scores', () => {
     h.hud.classes.add('spec_mode');
     h.advance(1);
     assert.deepEqual(h.commands, [4]);
+});
+
+for (const time of ['0:27', '5:00', '10:00']) {
+    test('the first healthy HUD poll uses the current match clock at ' + time, () => {
+        const g = laneMatch(time === '10:00' ? '9:59' : time);
+        if (time === '10:00') g.advance(600);
+        const find = g.top.FindChild;
+        g.top.FindChild = () => { throw new Error('rebuilding team'); };
+        g.advance(450);
+        assert.match(g.messages.at(-1), /HUD read failed/);
+        g.top.FindChild = find;
+        g.clock.text = time;
+        g.die();
+        g.advance(2000);
+        assert.deepEqual(g.commands, time === '10:00' ? [4] : [2]);
+        if (time === '5:00') assert.match(g.messages.join('\n'), /Lane partner locked/);
+    });
+}
+
+for (const time of ['0:27', '10:00']) {
+    test('a single failed clock read at ' + time + ' does not send a click based on stale scores or lanes', () => {
+        const g = laneMatch(time === '10:00' ? '9:59' : time);
+        if (time === '10:00') g.advance(600);
+        let reads = 0;
+        Object.defineProperty(g.clock, 'text', { get() {
+            if (++reads === 1) throw new Error('clock not ready');
+            return time;
+        } });
+        g.die();
+        assert.deepEqual(g.commands, time === '10:00' ? [4] : [2]);
+    });
+}
+
+test('a manual switch while waiting for the clock takes priority over a recovered lane', () => {
+    const g = laneMatch('5:00');
+    g.clock.text = '';
+    g.watch(g.cards[3]);
+    g.cards[0].classes.add('Dead');
+    g.hud.classes.add('spec_mode');
+    g.advance(300);
+    assert.match(g.messages.at(-1), /Local death detected/);
+    g.clock.text = '5:00';
+    g.watch(g.cards[4]);
+    g.advance(3000);
+    assert.deepEqual(g.commands, []);
+    assert.match(g.messages.at(-1), /Camera changed/);
 });
 
 test('mode exclusions, nonstandard teams and invalid clocks retain score selection', () => {
@@ -1221,9 +1350,9 @@ test('one delayed startup summary survives noisy loading without logging every p
     const g = match(['Amy'], ['Bob']);
     g.advance(60000);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v13.',
+        loaded,
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
-        '[Auto Spectate] Loaded. Diagnostics v13. Status after 8s. HUD ready. Local player alive. Team portraits 3.'
+        loaded + ' Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
     assert.deepEqual(g.commands, []);
 });
@@ -1235,12 +1364,12 @@ test('Hideout reports the version before portraits load and keeps it in the dela
     g.hud.classes.add('connectedToHideout');
     g.advance(300);
     assert.deepEqual(g.messages, [
-        '[Auto Spectate] Loaded. Diagnostics v13. Paused during connectedToHideout.'
+        loaded + ' Paused during connectedToHideout.'
     ]);
     g.advance(60000);
     assert.equal(g.messages.length, 2);
     assert.equal(g.messages[1],
-        '[Auto Spectate] Loaded. Diagnostics v13. Status after 8s. Paused during connectedToHideout.');
+        loaded + ' Status after 8s. Paused during connectedToHideout.');
     assert.deepEqual(g.commands, []);
 });
 
@@ -1251,7 +1380,7 @@ test('each Hideout state reports the version on entry even after startup', () =>
         g.messages.length = 0;
         g.hud.classes.add(state);
         g.advance(10000);
-        assert.deepEqual(g.messages, ['[Auto Spectate] Loaded. Diagnostics v13. Paused during ' + state + '.']);
+        assert.deepEqual(g.messages, [loaded + ' Paused during ' + state + '.']);
         g.hud.classes.delete(state);
         g.advance();
         assert.match(g.messages.at(-1), /HUD ready/);
@@ -1391,6 +1520,101 @@ test('dispatch exceptions are distinct from HUD errors and retries stay bounded'
     assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|Confirmed portrait|private activation/);
 });
 
+for (const replay of [true, false]) {
+    test('manual choice and death duration survive ' + (replay ? 'a death replay' : 'a brief missing LocalPlayer'), () => {
+        const g = laneMatch('12:00');
+        g.die();
+        g.watch(g.cards[4]);
+        g.advance(1800);
+        if (replay) g.hud.classes.add('deathReplayActive');
+        else g.cards[0].classes.delete('LocalPlayer');
+        const duration = replay ? 4000 : 200;
+        g.advance(duration);
+        assert.deepEqual(g.commands, [4]);
+        g.hud.classes.delete('deathReplayActive');
+        g.cards[0].classes.add('LocalPlayer');
+        g.advance(7000 - duration);
+        assert.deepEqual(g.commands, [4]);
+        assert.ok(g.cards[4].BHasClass('SpectatorTarget'));
+        g.respawn();
+        assert.match(g.messages.join('\n'), /Last death \/ 9\.\ds \/ Camera changed/);
+        assert.equal(g.messages.filter(m => m.includes('Local death detected')).length, 1);
+        g.die();
+        assert.deepEqual(g.commands, [4, 4], 'fresh selection on the next death');
+    });
+}
+
+test('a respawn during a replay reports the original result once the same local player is visible', () => {
+    const g = match(['Amy']);
+    g.die();
+    g.hud.classes.add('deathReplayActive');
+    g.advance(2000);
+    g.respawn();
+    assert.doesNotMatch(g.messages.join('\n'), /Last death|respawned/);
+    g.hud.classes.delete('deathReplayActive');
+    g.advance(2000);
+    const summaries = g.messages.filter(m => m.includes('Last death /'));
+    assert.equal(summaries.length, 1);
+    assert.match(summaries[0], /Confirmed portrait 2/);
+    assert.deepEqual(g.commands, [2]);
+});
+
+for (const change of ['GameStatePostGame', 'replacement local player']) {
+    test('a replay cannot carry a manual choice across a ' + change, () => {
+        const g = laneMatch('12:00');
+        g.die();
+        g.watch(g.cards[4]);
+        g.advance();
+        g.hud.classes.add('deathReplayActive');
+        g.advance();
+        if (change === 'GameStatePostGame') g.hud.classes.add(change);
+        else {
+            g.cards[0].classes.delete('LocalPlayer');
+            g.cards[1].classes.add('LocalPlayer');
+            g.cards[1].classes.add('Dead');
+        }
+        g.advance();
+        assert.deepEqual(g.commands, [4]);
+        g.hud.classes.delete('GameStatePostGame');
+        g.hud.classes.delete('deathReplayActive');
+        g.advance();
+        assert.deepEqual(g.commands, [4, 4]);
+        assert.doesNotMatch(g.messages.join('\n'), /Last death|respawned/);
+    });
+}
+
+test('a brief roster gap immediately before replay does not expire the camera choice during replay', () => {
+    const g = laneMatch('12:00');
+    const { detail } = sandboxCheck(g);
+    g.die();
+    g.watch(g.cards[4]);
+    g.advance();
+    g.cards[0].classes.delete('LocalPlayer');
+    g.advance(200);
+    assert.match(detail.text, /Waiting for the LocalPlayer/);
+    g.cards[0].classes.add('LocalPlayer');
+    g.hud.classes.add('deathReplayActive');
+    g.advance(3000);
+    assert.match(detail.text, /Paused during deathReplayActive/);
+    g.hud.classes.delete('deathReplayActive');
+    g.advance();
+    assert.match(detail.text, /Camera changed/);
+    assert.deepEqual(g.commands, [4]);
+});
+
+test('a death replay cannot renew exhausted attempts for an ignored selection', () => {
+    const g = laneMatch('12:00');
+    g.confirm = false;
+    g.die();
+    g.advance(3000);
+    g.hud.classes.add('deathReplayActive');
+    g.advance(1500);
+    assert.deepEqual(g.commands, [4, 4]);
+    g.hud.classes.delete('deathReplayActive');
+    g.advance(4000);
+    assert.deepEqual(g.commands, [4, 4]);
+});
+
 test('a death replay cancels retries and reports why the camera is paused', () => {
     const g = match(['Amy']);
     g.confirm = false;
@@ -1420,6 +1644,7 @@ test('the non-interactive status panel shows a live timer, HUD state and missing
     const g = match(['Amy']);
     const { title, detail } = sandboxCheck(g);
     g.advance(500);
+    assert.ok(title.text.includes(version.toUpperCase() + '   /   RUNNING'));
     assert.match(title.text, /RUNNING.+1s/);
     assert.match(detail.text, /HUD ready/);
     g.cards[0].classes.delete('LocalPlayer');
