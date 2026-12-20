@@ -29,7 +29,9 @@ To test the button without friends, add a friendly hero bot and allow an enemy b
 
 ## Camera behavior
 
-With **Standard alone**, leave Tab closed and the camera untouched until it settles on one natural death. Note the first hero you see and the hero it settles on. Stop there. If they differ, compare that one transition with F7.
+If a party member reconnects naturally in a Standard match, check the first death after 10:00 with that ally alive. Leave the camera untouched until it settles. If the ally is the only available party member, look for `rule=remembered/only` when the party marker is gone or `rule=party/only` when it is still present. Either `already` or a single confirmed click can be correct. Stop there. There is no need to disconnect deliberately.
+
+For a flicker check, leave Tab closed and compare the first hero you see with the settled hero and the entry samples for that death.
 
 For a separate replay check, switch manually to another living teammate after automatic selection. If a death replay interrupts, check whether the choice holds while that ally remains alive. Leave it open if no replay occurs.
 
@@ -37,7 +39,7 @@ For an unexpected switch, report the mode, what appeared on screen and only the 
 
 | Filtered F7 text | Interpretation |
 | --- | --- |
-| `Lane partner locked`, `InParty`, `Ranked by`, `Chose` | The mod read the roster or selected a target. Compare the six positions at 1:00. To check scores, leave Tab closed until the camera settles, then compare with the scoreboard. |
+| `Lane partner locked`, `InParty`, `Remembered`, `Ranked by`, `Chose` | `InParty` counts living contenders marked now. `Remembered` counts additional eligible allies recognized earlier in the match. A single party contender wins without a score comparison. |
 | `Waiting for lane partner button` or `Waiting for spectator mode` | The selected control has yet to become usable. A living partner gets up to 400 ms from the first usable alternative. |
 | `Camera +…ms` | Milliseconds from detected death. `wait` samples the lead-in, `before` captures the poll before a click and `pending` samples the wait for feedback. `already` required no click. `match after=…ms` measures from the latest attempt to the matching HUD read. |
 | `Dispatch` | Time of the attempt relative to detected death. Poll work measures time from the start of the current poll to dispatch. |
@@ -46,7 +48,7 @@ For an unexpected switch, report the mode, what appeared on screen and only the 
 | `Unconfirmed`, `Could not confirm`, `Activation failed`, `HUD read failed` | Separate missing feedback from a thrown activation or an unreadable panel. Keep the reported stage and error type. |
 | `Keeping watched teammate` or `Last death` | A watched countdown of 0–3 seconds can pause selection for at most four seconds. The summary measures from detected death to observed respawn, including an intervening replay when the session survives. |
 
-Before 10:00 the mod can return from an automatic fallback when the partner becomes available. A score change alone leaves a confirmed choice in place. Standard matches skip an incomparable stat, then keep a tied leader on screen or use the leftmost tied portrait. Street Brawl skips the click for a tied lead or missing kill counts among multiple contenders. After a team wipe the mod waits for someone to return.
+Before 10:00 the mod can return from an automatic fallback when the partner becomes available. From 10:00 an available party member can take over from an automatic non-party target. A manual choice stays in place. A score change alone leaves a confirmed choice in place. Standard matches skip an incomparable stat, then keep a tied leader on screen or use the leftmost tied portrait. Street Brawl skips the click for a tied lead or missing kill counts among multiple contenders. After a team wipe the mod waits for someone to return.
 
 ### Reading one camera sample
 

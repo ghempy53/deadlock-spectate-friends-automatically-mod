@@ -6,6 +6,8 @@
     $ErrorActionPreference = 'Stop'
     $slot = 'pak92_dir.vpk'
     $known = @{
+        '52857f7a6d7cc2c0ee8fbd37e2cdbf973bb6f6af7189cc583f9e6c6a9a09ece4' = 'Sandbox Check v16'
+        'df554e6f6cedd6a956f356e9d0ea51f4b676cb6b75a27be20e0b9a2f56b907d0' = 'Standard v16'
         '0863dadb2c282352c01c2464d29a48ddd63d228a94f5a4e4ad4707cf680ba943' = 'Sandbox Check v15'
         '5d8a5ca8b70016e129dc0ad1aaeec0f96da6bb5845bcb4b393b37a9661fbc826' = 'Standard v15'
         'e3cb5d2c74b555d0bcb7e55ecaa237cfb0d7ad9e50d1db25ff33d82ece0c48ee' = 'Sandbox Check v14'

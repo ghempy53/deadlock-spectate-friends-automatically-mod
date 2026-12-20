@@ -9,7 +9,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const version = 'v15';
+    const version = 'v16';
     const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
@@ -25,6 +25,7 @@
     root.__autoSpectate = instance;
     let bar = null;
     let lane = null;
+    let matchParty = null;
     let session = null;
     let lastStatus = '';
     let hudError = '';
@@ -107,6 +108,77 @@
         return card.BHasClass('InParty');
     }
 
+    function heroOf(label) {
+        const hero = label && nameOf(childWithClass(label.GetParent(), 'HeroName'));
+        return hero && hero !== '{s:hero_name}' ? hero : '';
+    }
+
+    // A reconnect can clear InParty for the rest of the match. Only a positive
+    // allied marker can add a member. Never infer membership from a slot,
+    // display name, current camera or the team's "friend" class.
+    function rememberedPartyMember(card, label, name, marked) {
+        if (!matchParty || !name) return false;
+        const { members, cards } = matchParty;
+        let member = members.find(m => m.card === card);
+        if (!marked && !member && !members.some(m => !cards.includes(m.card))) return false;
+
+        // A short-lived comparison value guards against reuse of a card.
+        // Keep player text out of both the match record and diagnostics.
+        let tag = 2166136261;
+        for (let i = 0; i < name.length; i++) tag = Math.imul(tag ^ name.charCodeAt(i), 16777619);
+        const knownHero = heroOf(label);
+        if (member && (member.tag !== tag || (member.hero && knownHero && member.hero !== knownHero))) {
+            // Reconnecting panels can briefly show placeholders. Don't use
+            // this record or replace it on unconfirmed data.
+            if (!marked) return false;
+            members.splice(members.indexOf(member), 1);
+            member = null;
+        }
+        // A replacement portrait needs both a matching hero and name guard.
+        // A second live panel with the same name cannot inherit membership.
+        if (!member && knownHero) {
+            member = members.find(m => !cards.includes(m.card) && m.hero === knownHero && m.tag === tag);
+            if (member) {
+                if (cards.some(other => other !== card && heroOf(nameLabel(other)) === knownHero)) return false;
+                member.card = card;
+            }
+        }
+        if (member) {
+            if (!member.hero && knownHero) member.hero = knownHero;
+            return !marked;
+        }
+        if (marked && members.length < 5) members.push({ card, tag, hero: knownHero });
+        return false;
+    }
+
+    function observeParty(cards, local, elapsed) {
+        if (elapsed === null || (matchParty && matchParty.local !== local)) matchParty = null;
+        if (elapsed === null) return;
+        // Ignore small clock corrections, but never carry a late roster
+        // through a fresh opening minute on a reused HUD.
+        if (matchParty && elapsed < 60 && matchParty.elapsed >= 120) matchParty = null;
+        if (!matchParty) matchParty = { local, members: [], scanAt: 0 };
+        matchParty.cards = cards;
+        if (elapsed !== undefined) matchParty.elapsed = elapsed;
+    }
+
+    // Learn outside target selection too, including the lane phase and dead
+    // allies. Keep background reads off the first eligible click's path.
+    function observeMarkers(cards, local) {
+        if (!matchParty || pollStartedAt < matchParty.scanAt) return;
+        matchParty.scanAt = pollStartedAt + 300;
+        for (const card of cards) {
+            if (card === local) continue;
+            try {
+                const label = nameLabel(card);
+                const marked = inParty(card, label);
+                if (marked || matchParty.members.some(m => (!m.hero && m.card === card) || !cards.includes(m.card))) {
+                    rememberedPartyMember(card, label, nameOf(label), marked);
+                }
+            } catch (_) { /* Incomplete portraits can be sampled again on the next scan. */ }
+        }
+    }
+
     function readKills(card) {
         try {
             // The KDA row can be collapsed with Tab closed. KillStreakNum
@@ -139,21 +211,22 @@
         }
     }
 
-    // Pair the full friendly row before removing dead or disconnected players.
-    // Remember the portrait itself across deaths, even if its position changes.
-    function lanePartner(cards, local) {
-        if (lane && lane.local !== local) lane = null;
-        if (!lane && cards.length !== 6) return null;
-        if (hudClass(noLanes)) {
-            lane = null;
-            return null;
-        }
+    function matchTime() {
+        if (hudClass(noLanes)) return null;
         const clock = gameClock();
-        // Distinguish an unreadable clock from a known score-only matchup.
         if (!clock) return undefined;
         const [minutes, seconds] = clock.split(':');
-        const elapsed = Number(minutes) * 60 + Number(seconds);
-        if (elapsed >= 600) {
+        return Number(minutes) * 60 + Number(seconds);
+    }
+
+    // Pair the full friendly row before removing dead or disconnected players.
+    // Remember the portrait itself across deaths, even if its position changes.
+    function lanePartner(cards, local, elapsed) {
+        if (lane && lane.local !== local) lane = null;
+        if (!lane && cards.length !== 6) return null;
+        // Distinguish an unreadable clock from a known score-only matchup.
+        if (elapsed === undefined) return undefined;
+        if (elapsed === null || elapsed >= 600) {
             lane = null;
             return null;
         }
@@ -183,16 +256,20 @@
 
     function portrait(card, brawl = false) {
         let populated = false;
+        let remembered = false;
         let party = card.BHasClass('InParty');
         try {
             const label = nameLabel(card);
             party = party || inParty(card, label);
-            populated = !!nameOf(label);
+            const name = nameOf(label);
+            populated = !!name;
+            remembered = rememberedPartyMember(card, label, name, party);
         } catch (error) {
             optionalFailure('player name', error);
         }
-        // Empty slots can have placeholder kills. Names only establish occupancy.
-        return party || populated || (!brawl && readSouls(card) !== null) ? { card, party } : null;
+        // Empty slots can have placeholder kills.
+        if (!party && !populated && (brawl || readSouls(card) === null)) return null;
+        return { card, party: party || remembered, remembered, populated };
     }
 
     // A custom HUD can expose a laid-out button without the stock mode class.
@@ -239,6 +316,9 @@
         const brawl = hudClass(streetBrawl);
         const players = living.map(card => portrait(card, brawl)).filter(Boolean);
         const party = players.filter(p => p.party);
+        // A retry can outlive the returning player's name, marker or connection.
+        // Keep its budget while the original fallback is still available.
+        if (!party.length && session.request && living.includes(session.request.partyFallback)) return null;
         const group = party.length ? party : players;
         stage = 'teammate ranking';
         let leaders = group;
@@ -264,7 +344,9 @@
         const best = leaders.find(p => p.card === watched) || leaders[0];
         if (!best) return null;
         if (!session.request || session.request.target !== best.card) {
-            log('Living teammates ' + living.length + '. InParty ' + party.length + '.');
+            const remembered = party.filter(p => p.remembered).length;
+            log('Living teammates ' + living.length + '. InParty ' + (party.length - remembered) + '.' +
+                (remembered ? ' Remembered ' + remembered + '.' : ''));
             if (brawl && reason) {
                 log('Street Brawl. Ranked by kills. Kills ' + best.kills + '.');
             } else if (reason) {
@@ -423,6 +505,18 @@
         return ((now - session.startedAt) / 1000).toFixed(1) + 's';
     }
 
+    function canReturnToParty(current, living, mode) {
+        if (!session.verified || !matchParty || matchParty.elapsed === undefined || matchParty.elapsed < 600) return false;
+        const candidate = matchParty.members.some(({ card }) => {
+            if (card === current || !living.includes(card) || !available(card, mode)) return false;
+            const player = portrait(card);
+            return player && player.party;
+        });
+        if (!candidate) return false;
+        const target = portrait(current);
+        return target && target.populated && !target.party;
+    }
+
     function update(cards, local, partner) {
         const now = Date.now();
         if (!session) {
@@ -438,7 +532,10 @@
         // Test the previous target first. Deadlock may already have moved the
         // camera elsewhere in the same frame that the watched player died.
         const previous = session.following || (session.request && session.request.target);
-        if (previous && living.indexOf(previous) < 0) {
+        // Don't restart a pending return if the member's connection bounces
+        // while the original fallback is still alive.
+        const returning = session.request && living.includes(session.request.partyFallback);
+        if (previous && !living.includes(previous) && !returning) {
             // Only hold a camera the HUD confirmed on this teammate.
             if (session.following && session.verified && cards.includes(previous) && shortRespawn(previous, now)) {
                 const changed = watchedCard(living, { mode: hudClass(['spec_mode']) });
@@ -489,9 +586,13 @@
                 session.result = lastStatus;
                 return follow(watched, { automatic: session.automatic });
             }
-            // Only leave an automatic fallback when the lane partner returns.
-            if (waitForClock || !session.automatic || !partner || partner === session.following || !living.includes(partner) ||
-                !available(partner, mode) || !portrait(partner)) return;
+            // Only leave an automatic fallback for a higher priority group.
+            // Never chase score changes or switch between living party allies.
+            if (waitForClock || !session.automatic) return;
+            if (partner) {
+                if (partner === returnFrom || !living.includes(partner) ||
+                    !available(partner, mode) || !portrait(partner)) return;
+            } else if (!canReturnToParty(returnFrom, living, mode)) return;
             follow(null);
         }
         if (waitForClock && (!pending || watched !== pending.target)) return;
@@ -510,13 +611,15 @@
                 return;
             }
             if (!pending || pending.target !== best.card) {
-                session.request = { target: best.card, baseline, returnFrom,
+                const partyFallback = pending ? pending.partyFallback : (!partner && best.party && returnFrom);
+                session.request = { target: best.card, baseline, returnFrom, partyFallback,
                     attempts: pending ? pending.attempts : 0, nextAt: 0 };
                 log('Chose ' + (best.lane ? 'lane partner' : best.party ? 'party member' : 'teammate') +
                     ' in portrait ' + (cards.indexOf(best.card) + 1) + '.');
             }
             // The winner can stay the same while the basis for choosing them changes.
-            session.request.rule = best.lane ? 'lane' : (best.party ? 'party/' : 'team/') + best.reason;
+            session.request.rule = best.lane ? 'lane' :
+                (best.remembered ? 'remembered/' : best.party ? 'party/' : 'team/') + best.reason;
             if (best.wait) {
                 traceCamera(cards, living, view, now, 'wait', 'lane');
                 return status(best.wait);
@@ -587,6 +690,7 @@
 
     function missingPanel(name) {
         bar = null;
+        matchParty = null;
         lane = null;
         lastResult = '';
         session = null;
@@ -615,6 +719,7 @@
         if (!current || !current.IsValid()) return missingPanel('TopBar');
         if (bar !== current) {
             bar = current;
+            matchParty = null;
             lane = null;
             lastResult = '';
             session = null;
@@ -623,6 +728,7 @@
         // Older versions owned the top bar. Running both loops would make
         // them compete for the camera even though the files no longer overlap.
         if (bar.__autoSpectate) {
+            matchParty = null;
             session = null;
             return status('Older Auto Spectate detected. Disable the older VPK.');
         }
@@ -632,6 +738,7 @@
         for (let panel = bar; panel; panel = panel.GetParent()) ancestry.push(panel);
         const paused = hudClass(excluded);
         if (paused) {
+            matchParty = null;
             lane = null;
             lastResult = '';
             session = null;
@@ -639,11 +746,21 @@
         }
         // A death replay only suspends this death. Preserve the original
         // start time, camera choice and any attempts already spent.
-        if (hudClass(['deathReplayActive'])) return pauseDeath('Paused during deathReplayActive.', true);
+        if (hudClass(['deathReplayActive'])) {
+            if (matchParty) matchParty.missingAt = 0;
+            return pauseDeath('Paused during deathReplayActive.', true);
+        }
         stage = 'team portraits';
         const { cards, local, waiting } = readTeam();
         if (session && session.rosterDeadline && Date.now() >= session.rosterDeadline) session = null;
-        if (waiting) return pauseDeath(waiting);
+        if (waiting) {
+            if (matchParty && !matchParty.missingAt) matchParty.missingAt = pollStartedAt;
+            return pauseDeath(waiting);
+        }
+        if (matchParty && matchParty.missingAt) {
+            if (pollStartedAt - matchParty.missingAt >= rosterGraceMs) matchParty = null;
+            else matchParty.missingAt = 0;
+        }
         stage = 'player state';
         if (session && session.local !== local) session = null;
         if (session && session.resumeStatus) {
@@ -652,13 +769,16 @@
             session.rosterDeadline = 0;
         }
         if (local.BHasClass('Disconnected')) {
+            matchParty = null;
             lane = null;
             lastResult = '';
             session = null;
             return status('Local player disconnected.');
         }
         stage = 'lane partner';
-        const partner = lanePartner(cards, local);
+        const elapsed = matchTime();
+        const partner = lanePartner(cards, local, elapsed);
+        observeParty(cards, local, elapsed);
         if (!local.BHasClass('Dead')) {
             if (session) {
                 lastResult = 'Last death / ' + sinceDeath(Date.now()) + ' / ' + (hudError || session.result || lastStatus);
@@ -667,9 +787,11 @@
                     '. Camera changes ' + session.changes + '.');
             }
             session = null;
-            return status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
+            status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
+        } else {
+            update(cards, local, partner);
         }
-        update(cards, local, partner);
+        observeMarkers(cards, local);
     }
 
     function active() {

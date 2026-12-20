@@ -2,16 +2,34 @@
 
 ## Current checkpoint
 
-**v15** adds bounded F7 observations and reduces repeated score and panel reads. The [checker](../tools/Check-AutoSpectate.ps1) identifies Standard by SHA-256 prefix `5d8a5ca8b700` and Sandbox Check by `0863dadb2c28`. Live v15 camera motion remains unverified.
+**v16** keeps Standard party priority for the current match after a party marker disappears. Rejoining allies still have to be alive and connected. Street Brawl continues to use current party markers. The [checker](../tools/Check-AutoSpectate.ps1) recognizes both v16 packages. Windows verification of the reconnect behavior is pending.
+
+In a local reconstruction of Game 6, the mock supplied the nine initial roster states and watched targets, compatible scores, and a 30-second disconnect followed by a missing marker. V15 reproduced the nine logged initial choices. V16 kept the same first five, then chose 1 on all four remaining entries, requiring no click on 6 or 8. Separate mock tests removed the markers across 1,024 combinations of party membership and living status. The sole party survivor won without a score read. These simulations exercise target selection and cannot establish the rendered camera.
+
+### Ranked play on v15 · 20 December 2026
+
+Three Windows matches with [PR 19](https://github.com/ghempy53/deadlock-spectate-friends-automatically-mod/pull/19), Standard reported, revision 11359682. The installed hash was unverified. Across 18 spectator entries, the HUD confirmed all 12 initial clicks and five later switches on the first attempt. Each later switch followed a watched teammate’s death.
+
+| Match | Player observations and F7 evidence |
+| --- | --- |
+| Game 4, three entries | Death 1 was clean with no click. On death 2 the spectate bar confirmed two successive targets while the portrait marker still identified the previous dead player. On death 3 the player saw 3 flash before 1. Both indicators showed 3 before the only click to 1. The bar showed 1 after 90 ms and both agreed after 101 ms. |
+| Game 5, six entries | Deaths 3 and 5 flickered from another living ally to party portrait 5. On deaths 4 and 6 both indicators initially showed the dead local player. The bar confirmed 5 after 97 and 94 ms respectively. The player was unsure about flicker on death 4 and saw it on death 6. A separate 2.9 s local Rejuvenator revival reported by the player ended before spectating began. |
+| Game 6, nine entries | The first four were clean. Deaths 1–2 were already on lane partner 6. Deaths 3–4 each needed one click to party portrait 1. Both indicators initially showed the dead local player, and the bar confirmed 1 after 103 and 99 ms. On death 5 the HUD showed 4 before the click to 1. |
+
+In Game 6 the player reported that the party ally disconnected for about 30 seconds and rejoined. The client logged a party departure after death 5. On deaths 6–9 the mod found no living `InParty` marker despite portrait 1 being alive. Scores selected 2, 2, 3 and 3 respectively. On deaths 6 and 8 the HUD was already on 1 before the mod clicked the score leader. On death 9 the mod returned to 1 only as the sole survivor. The party event alone cannot identify who disconnected or why the marker disappeared.
+
+The similar HUD timings on clean and flickering entries cannot establish how long a different hero appeared on screen. A local revival leaves the separate question of a watched teammate’s short revival open.
 
 ### Ranked play on v14 · 19 December 2026
 
-One Windows session, Standard reported, installed hash unverified. The logs include revision 11359682. The tester reported four visible flickers in eleven deaths. All nine button activations, including one after a target died, had first-attempt HUD confirmation. Each flicker had a single initial click in the poll that first detected spectator state.
+The first two Windows matches ran in one session, Standard reported, installed hash unverified. The logs include revision 11359682. The tester reported four visible flickers in eleven deaths. All nine button activations, including one after a target died, had first-attempt HUD confirmation. Each flicker had a single initial click in the poll that first detected spectator state.
 
 | Match | Player observations and F7 evidence |
 | --- | --- |
 | First, six deaths | First four clean. Already on lane portrait 4, then party 1 when 4 died. The next three started on or switched to 1. Death 5 had two living allies and no party survivor. HUD showed 2 before the click to 5 by souls. On death 6 the player saw dead allies flash. The mod found no watched living portrait and clicked only the sole survivor, 2. Postgame followed. |
 | Second, five deaths | Party portrait 1 won each time. The third death needed no click. Visual results for the first three were unreported. Both reported flickers had four living allies. Death 4 showed no prior living marker. Death 5 showed 2 before the click to 1. |
+
+A third v14 match had 12 spectator entries. The four reported flickers each involved one initial click. On death 9 the player switched manually after confirmation and the mod made no further attempts. A separate three-second local death indicator cleared before spectating began.
 
 A dead party member is unnecessary for either pattern. The pre-click HUD can already show a different target. In the other pattern v14 could not separate a dead marker, a missing marker and delayed bar feedback. Confirmation cannot show who caused a camera change or which frames appeared. No replay or short revival was established.
 

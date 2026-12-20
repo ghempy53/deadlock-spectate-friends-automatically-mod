@@ -36,9 +36,10 @@ There is no `package.json` and there are no dependencies. Keep it that way.
   - checks the previous target
   - holds through short respawns (`shortRespawn()`: ≤3 s countdown, 4 s cap)
   - detects manual switches (`request.baseline`)
-  - returns from an automatic fallback to the lane partner
+  - returns from an automatic fallback to the lane partner before 10:00, or to the match party from 10:00
   - clicks and confirms
-- **`choose()`** tries the lane partner first, with a 400 ms grace period for its button. Then party members (`InParty`), then everyone else. It ranks by kills, then souls. A missing value skips that stat. A tie keeps the watched player or takes the leftmost.
+- **`observeParty()` and `observeMarkers()`** track allied party markers across deaths and reconnects in the current Standard match. A replacement card needs a matching name check and a unique matching hero. Never promote a teammate based on slot or display name alone.
+- **`choose()`** tries the lane partner first, with a 400 ms grace period for its button. Then living party members (current or remembered in Standard, current only in Street Brawl), then everyone else. It ranks by kills, then souls. A missing value skips that stat. A tie keeps the watched player or takes the leftmost.
 - **Click.** `$.DispatchEvent('Activated', <card>.SpectatePlayerButtonPanel, 'mouse')`, at most 2 attempts per selection, at least 1 s apart. A target death can start a new selection. A click is confirmed by the `SpectatorTarget` class or by a single name match on the spectate bar.
 - **Sandbox Check** is the same script. That VPK's layout also adds an `ASCheck` panel, which `showCheck()` fills in when present.
 - **Game coupling.** Class names and panel IDs mirror GameTracking-Deadlock at revision `f01138fa…` ([development notes](docs/development.md#how-the-hud-works)). Compare Valve updates only on explicit request. Use the [playtest history](docs/history.md) before asking for another check.

@@ -2,11 +2,11 @@
 
 ## Resume here
 
-**v15** keeps the native button and v14 priorities. Two ranked games had four visible flickers, all with one initial activation. Read the [match findings and offline comparison](history.md) before changing timing. The [v13 review](review-2026-12.md) is historical.
+**v16** remembers allied party members within the current Standard match. A reconnect in the [third ranked v15 match](history.md) left a living party ally without the HUD marker. Two automatic selections then moved away from that ally. Keep the existing native button, manual choices, lane cutoff and Street Brawl rules.
 
 Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the two VPKs to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next live question** — If a different hero flashes first, do the [entry samples](testing.md#camera-behavior) show that portrait before activation, during confirmation, or neither? Use Standard. The old F7 output discarded dead targets. A real manual switch through replay, short revival and a persistently unavailable leading button remain separate open cases.
+**Next live question** — When a party member naturally reconnects and loses the marker, does the [entry trace](testing.md#camera-behavior) show `rule=remembered/only` for that living ally? Test only when this happens naturally. Replay continuity and visible camera timing remain separate questions.
 
 ## How the HUD works
 
@@ -24,6 +24,14 @@ Both VPKs contain only `panorama/layout/base_hud.vxml_c` and `panorama/scripts/a
 One session tracks a death. Death replay suspends it. A missing row or local marker on the same bar gets a 500 ms grace period. A new local player, a new bar, an excluded mode or respawn ends the selection. Preserve manual choices, elapsed time and attempts through temporary gaps. Limit retries to one after a second per selection. Losing a target can start a new selection.
 
 `pollDelay()` normally waits 300 ms while idle and 150 ms during a death. Short frame checks cover spectator entry around 3–5 seconds, the 400 ms button window and pending confirmation for up to a second. Treat simulated frame timing as a model. The [community HUD lifecycle report](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) and [activation example](https://github.com/UnExploration/deadlock-ai-mod-kit/blob/7979fd937b268aeac51b7f9fbbb393cbfb81cfbe/docs/11-panorama-api.md#L63) are leads. Verify runtime effects separately.
+
+### Party priority across a reconnect
+
+Only `InParty` on the friendly card or its player name path can add a member. The HUD does not supply a verified Steam friends list to the script. The local player and the top bar own a match record of up to five allies. Selection checks current markers immediately. Existing polls also observe markers at most every 300 ms after selection, including while the player is alive or watching their lane partner. No extra timer runs.
+
+Use card identity with a temporary numeric comparison of the displayed name to guard against slot reuse. The adjacent `HeroName` label in the [portrait layout](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L81-L85) supplies another check. Rebinding a detached card requires a matching name check and a unique matching hero. The script has no account identifier for this check. Missing or changed labels can prevent recognition. Never print the comparison value or persist the roster.
+
+A death or teammate disconnect preserves the record. A new top bar, changed or disconnected local player, prolonged loss of the team row, match reset, excluded state or non-Standard mode clears it. A death replay suspends the roster grace period. From 10:00 an automatic selection outside the party may yield when a party member becomes available. Keep a confirmed living party member when scores change. A manual selection stays in control while the chosen ally remains available.
 
 ### Entry timing and diagnostics
 
