@@ -36,7 +36,7 @@ python3 tools/build.py --check
 
 - The [HUD suite](../tests/auto_spectate.test.js) models panels, class changes, a clock and a default 16 ms confirmation. It covers 243 ally availability combinations and 150 entry offsets at each of 4, 8 and 16 ms per frame. Vary click responses, stale objects, manual choices, unavailable labels and staggered controls. Keep names, IDs, exception messages and raw panel text out of diagnostics.
 - The builder checks the SHA-256 of `build/spectate/base_hud.xml` and downloads **that pinned input** if absent. It checks both temporary builds for exact paths, decompiled layout structure, panel presence and exact script bytes. `--check` also checks each root VPK against a fresh build, then validates checker hashes and README examples.
-- With Windows PowerShell or PowerShell 7 installed, run `python3 tests/test_install_check.py -v` against temporary folders. [CI](../.github/workflows/windows-tests.yml) runs this on Windows, simulates the HUD on Node 20 and 24 and verifies packages on Linux.
+- With Windows PowerShell or PowerShell 7 installed, run `python3 tests/test_install_check.py -v` against temporary folders. This repo has no CI, so run all three checks yourself before every release.
 
 ## Prepare a behavior release
 

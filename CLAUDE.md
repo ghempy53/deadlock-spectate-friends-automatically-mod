@@ -12,14 +12,16 @@ Auto Spectate Friends is a HUD mod for Deadlock, a Valve Source 2 game. When the
 | `tools/build.py` | Builds and verifies both VPKs with Modlock |
 | `tools/Check-AutoSpectate.ps1` | Read-only Windows install checker that users paste into PowerShell |
 | `auto-spectate.vpk`, `auto-spectate-sandbox-check.vpk` | Committed release builds. The README download links point at them |
-| `.github/workflows/windows-tests.yml` | Windows HUD and install tests, Linux HUD and release checks |
-| `docs/review-2026-12.md` | Review snapshot of v13 and the follow-up backlog |
+| `docs/development.md` | Developer notes: "Resume here" (the current next steps), HUD internals, verification and release steps |
+| `docs/testing.md` | Player-facing install checks and camera tests |
+| `docs/history.md` | Evidence log: current checkpoint and per-version playtest and simulation results |
+| `docs/review-2026-12.md` | Review snapshot of v13, with status updates through v14. For current work, see `docs/development.md` |
 
 ## Commands
 
 - `node --test` runs the main suite. It takes about 2 s and needs Node 20 or newer. Run it after every change.
 - `node --check src/auto_spectate.js` is a quick syntax check.
-- `python3 tests/test_install_check.py -v` needs `pwsh` or `powershell` on PATH. Claude cloud sessions don't have it, so CI runs it.
+- `python3 tests/test_install_check.py -v` needs `pwsh` or `powershell` on PATH. Claude cloud sessions don't have it, so the owner runs it on Windows before each release.
 - `python3 tools/build.py` needs Modlock v0.1.150 (on PATH, in `.tools/` or named by `MODLOCK`). On first run it downloads the pinned `base_hud.xml` into `build/`. Add `--check` to compare both committed VPKs to a fresh build without replacing them.
 
 There is no `package.json` and there are no dependencies. Keep it that way.
@@ -67,3 +69,4 @@ Every behavior change ships as a new version (vN).
 - Every behavior change gets a test built on the `match()` and `laneMatch()` helpers. For timing-sensitive code, sweep poll offsets and frame intervals the way the existing entry tests do.
 - Comments explain *why*, usually game behavior. Keep that style.
 - The code must run on Node 20 for the tests and on the game's V8.
+- **No CI/CD.** This repo has no CI/CD and never will. Don't add GitHub Actions workflows, release automation or other CI/CD tooling, and don't suggest them. All verification is local: `node --test`, `python3 tools/build.py --check` and the Windows checker tests (release checklist step 4). Don't report CI status or offer to watch PRs for CI.
