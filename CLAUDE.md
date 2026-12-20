@@ -13,7 +13,10 @@ Auto Spectate Friends is a HUD mod for Deadlock, a Valve Source 2 game. When the
 | `tools/Check-AutoSpectate.ps1` | Read-only Windows install checker that users paste into PowerShell |
 | `auto-spectate.vpk`, `auto-spectate-sandbox-check.vpk` | Committed release builds. The README download links point at them |
 | `.github/workflows/windows-tests.yml` | Windows HUD and install tests, Linux HUD and release checks |
-| `docs/review-2026-12.md` | Review snapshot of v13 and the follow-up backlog |
+| `docs/development.md` | Developer notes: "Resume here" (the current next steps), HUD internals, verification and release steps |
+| `docs/testing.md` | Player-facing install checks and camera tests |
+| `docs/history.md` | Evidence log: current checkpoint and per-version playtest and simulation results |
+| `docs/review-2026-12.md` | Review snapshot of v13, with status updates through v14. For current work, see `docs/development.md` |
 
 ## Commands
 
