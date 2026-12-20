@@ -1,0 +1,47 @@
+# Developing Auto Spectate
+
+## Resume here
+
+[PR 15](https://github.com/ghempy53/deadlock-spectate-friends-automatically-mod/pull/15) shipped v14 at `e470c5d` on main. Its tree matches `d9fc2cd`. The [history](history.md) separates Windows observations from simulations. The [v13 review](review-2026-12.md) is a snapshot. Several of its recommendations shipped together in v14.
+
+Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the two VPKs to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
+
+**Next live question** — Does the first manual camera change stay selected through a death replay while that teammate remains alive? Use [one focused test](testing.md#camera-behavior) with the standard VPK. A score leader with an unusable button can still block selection outside the lane path. Look for a sustained `Button unavailable on portrait` before changing that rule.
+
+## How the HUD works
+
+The [builder](../tools/build.py) pins [client 6913, source revision 11337474](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). This identifies the build inputs. It cannot establish which client a player has.
+
+Both VPKs contain only `panorama/layout/base_hud.vxml_c` and `panorama/scripts/auto_spectate_root.vjs_c`. Only Sandbox Check adds the noninteractive `ASCheck` panel. The [same script](../src/auto_spectate.js) runs in both. Trace these controls in the pinned resources before changing behavior.
+
+| Surface | What to follow |
+| --- | --- |
+| [Base HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/base_hud.xml#L7) and [game HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud.xml#L244) | `pollHud()` resolves `Hud → .HudCore → TopBar` each time. A replaced bar invalidates old requests even if its panels still report valid. A reload retires the prior loop. |
+| [Clock and teams](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar.xml#L10-L49) and [row order](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L368-L386) | Find the row containing `LocalPlayer`. Pair **all six** cards by horizontal position, including dead ones. `lanePartner()` uses current positions before 1:00, then locks the first clear pairing until 10:00. A missing clock delays selection one poll before using a saved partner or scores. |
+| [Player portrait](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L29-L122) and [party marker](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L1734-L1737) | `choose()` distinguishes allied side from `InParty`. Read `.KDAStats .kills`, `SoulsValue` and the watched card’s `.RespawnTimer`. Kill streak and hero level are separate labels. [Street Brawl hides souls](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L2253-L2256). |
+| [Spectate button](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L461-L471) and [spectate bar visibility](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/hud.css#L2264-L2274) | `update()` resolves `SpectatePlayerButtonPanel` **under the chosen portrait** for each attempt. It sends `$.DispatchEvent('Activated', button, 'mouse')`. Confirm via `SpectatorTarget` or one unique name on a visible, expanded spectate bar. Never cycle targets, move the cursor or use a console command. |
+
+One session tracks a death. Death replay suspends it. A missing row or local marker on the same bar gets a 500 ms grace period. A new local player, a new bar, an excluded mode or respawn ends the selection. Preserve manual choices, elapsed time and attempts through temporary gaps. Limit retries to one after a second per selection. Losing a target can start a new selection.
+
+`pollDelay()` normally waits 300 ms while idle and 150 ms during a death. Short frame checks cover spectator entry around 3–5 seconds, the 400 ms button window and pending confirmation for up to a second. Treat simulated frame timing as a model. The [community HUD lifecycle report](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) and [activation example](https://github.com/UnExploration/deadlock-ai-mod-kit/blob/7979fd937b268aeac51b7f9fbbb393cbfb81cfbe/docs/11-panorama-api.md#L63) are leads. Verify runtime effects separately.
+
+## Verify without replacing either download
+
+Use Node 20+, Python 3.11+ and [Modlock v0.1.150](https://github.com/paralin/modlock/releases/tag/v0.1.150) on PATH, in `.tools/` or at `MODLOCK`. Run from the repository root.
+
+```sh
+node --test
+python3 tools/build.py --check
+```
+
+- The [HUD suite](../tests/auto_spectate.test.js) models panels, class changes, a clock and a default 16 ms confirmation. It covers 243 ally availability combinations and 150 entry offsets at each of 4, 8 and 16 ms per frame. Vary click responses, stale objects, manual choices, unavailable labels and staggered controls. Keep names, IDs, exception messages and raw panel text out of diagnostics.
+- The builder checks the SHA-256 of `build/spectate/base_hud.xml` and downloads **that pinned input** if absent. It checks both temporary builds for exact paths, decompiled layout structure, panel presence and exact script bytes. `--check` also checks each root VPK against a fresh build, then validates checker hashes and README examples.
+- With Windows PowerShell or PowerShell 7 installed, run `python3 tests/test_install_check.py -v` against temporary folders. [CI](../.github/workflows/windows-tests.yml) runs this on Windows, simulates the HUD on Node 20 and 24 and verifies packages on Linux.
+
+## Prepare a behavior release
+
+1. Change the version constant in the script, update tests and keep all four required README examples current. Update changed rules here and observations in [history](history.md).
+2. Only for an intended package change, run `python3 tools/build.py`. This **replaces both root VPKs**. Add the printed hashes to the checker while retaining all old entries. Repeat the checks above.
+3. Review the exact changes, including the normal layout and both package hashes. Keep the development panel confined to Sandbox Check. Hand off only the intended variant after merge.
+
+For a requested game update review, compare the pinned layouts, styles, IDs, timing and markers above. Resolve differences before changing the revision, layout hash or cache. A successful rebuild alone says nothing about live camera transitions.

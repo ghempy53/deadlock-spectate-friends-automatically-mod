@@ -39,7 +39,7 @@ There is no `package.json` and there are no dependencies. Keep it that way.
 - **`choose()`** tries the lane partner first, with a 400 ms grace period for its button. Then party members (`InParty`), then everyone else. It ranks by kills, then souls. A missing value skips that stat. A tie keeps the watched player or takes the leftmost.
 - **Click.** `$.DispatchEvent('Activated', <card>.SpectatePlayerButtonPanel, 'mouse')`, at most 2 attempts per selection, at least 1 s apart. A target death can start a new selection. A click is confirmed by the `SpectatorTarget` class or by a single name match on the spectate bar.
 - **Sandbox Check** is the same script. That VPK's layout also adds an `ASCheck` panel, which `showCheck()` fills in when present.
-- **Game coupling.** Class names and panel IDs mirror GameTracking-Deadlock at revision `f01138fa…` (the README links them). After a client update, check them again.
+- **Game coupling.** Class names and panel IDs mirror GameTracking-Deadlock at revision `f01138fa…` ([development notes](docs/development.md#how-the-hud-works)). Compare Valve updates only on explicit request. Use the [playtest history](docs/history.md) before asking for another check.
 
 ## Invariants
 
