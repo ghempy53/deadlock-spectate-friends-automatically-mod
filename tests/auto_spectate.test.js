@@ -2300,10 +2300,11 @@ test('the dispatch reason follows the latest ranking even when the chosen portra
     const g = rankedEntry(4, [1, 2, 5, 6]);
     scores(g.row[6], '0', '15k');
     g.row[1].classes.delete('InParty');
+    g.row[6].classes.add('InParty');
     g.hud.classes.add('spec_mode');
     g.advance(1000);
     assert.deepEqual(g.commands, [1]);
-    assert.ok(cameraLines(g).some(m => /before .*rule=team\/kills/.test(m)));
+    assert.ok(cameraLines(g).some(m => /before .*rule=remembered\/kills/.test(m)));
 });
 
 test('staggered controls and a delayed death flag rerank before the first usable click', () => {
@@ -2387,4 +2388,286 @@ test('slow confirmation limits optional reads while the first matching frame sti
     assert.match(cameraLines(g).at(-1), /match after=8\d\dms .*marks=1 bar=2/);
     g.advance(1500);
     assert.deepEqual(g.commands, [1]);
+});
+
+// Ranked match with the local player in 5, lane partner in 6 and lowest scorer in 1.
+function rankedPartyMatch() {
+    const g = match(['Party', 'InParty'], ['Leader'], ['Third'], ['Fourth'], ['Partner']);
+    const [local, party, leader, third, fourth, partner] = g.cards;
+    g.row = [null, party, leader, third, fourth, local, partner];
+    g.row.slice(1).forEach((card, i) => { card.actualxoffset = i * 88; });
+    g.clock = new Panel(g.top, 'GameTime', 'Label');
+    g.clock.text = '1:00';
+    g.stats = [null, scores(party, '0', '5k'), scores(leader, '12', '42k'),
+        scores(third, '4', '16k'), scores(fourth, '3', '22k'), null, scores(partner, '2', '17k')];
+    g.advance();
+    return g;
+}
+
+test('ranked priority changes from the lane to the lowest-scoring party member on the next death', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '9:59';
+    g.die();
+    assert.deepEqual(g.commands, [6]);
+    g.respawn();
+    g.clock.text = '10:00';
+    g.die();
+    assert.deepEqual(g.commands, [6, 1]);
+    g.respawn();
+    g.row[1].classes.delete('InParty');
+    g.clock.text = '19:00';
+    g.advance(30000);
+    g.watch(g.row[1]);
+    g.die();
+    assert.deepEqual(g.commands, [6, 1], 'already watching the remembered party member');
+    assert.match(g.messages.at(-1), /Already watching portrait 1/);
+});
+
+test('a party marker seen only while alive still wins without reading scores', () => {
+    const g = rankedPartyMatch();
+    g.row[1].classes.delete('InParty');
+    g.clock.text = '14:00';
+    let reads = 0;
+    for (const stats of g.stats.filter(Boolean)) {
+        for (const label of Object.values(stats)) {
+            const value = label.text;
+            Object.defineProperty(label, 'text', { get() { reads++; return value; } });
+        }
+    }
+    g.advance(30000);
+    g.die();
+    assert.deepEqual(g.commands, [1]);
+    assert.equal(reads, 0);
+});
+
+test('a remembered party member can rejoin after 30 seconds without overriding a manual choice', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '15:00';
+    g.row[1].classes.delete('InParty');
+    g.row[1].classes.add('Disconnected');
+    g.die();
+    g.advance(29000);
+    assert.deepEqual(g.commands, [2]);
+    g.watch(g.row[4]);
+    g.advance(300);
+    g.row[1].classes.delete('Disconnected');
+    g.advance(2000);
+    assert.deepEqual(g.commands, [2]);
+    assert.ok(g.row[4].BHasClass('SpectatorTarget'));
+    g.row[4].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [2, 1]);
+});
+
+test('remembered party members compete by kills then souls before the team score leader', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '16:00';
+    for (const slot of [3, 4]) g.row[slot].classes.add('InParty');
+    g.advance();
+    for (const slot of [1, 3, 4]) g.row[slot].classes.delete('InParty');
+    g.die();
+    assert.deepEqual(g.commands, [3], 'four kills beat three even with fewer souls');
+    g.respawn();
+    g.stats[4].killLabel.text = '4';
+    g.die();
+    assert.deepEqual(g.commands, [3, 4], 'souls break the party kill tie');
+    g.row[4].classes.add('Disconnected');
+    g.advance();
+    g.row[3].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 4, 3, 1]);
+    g.row[4].classes.delete('Disconnected');
+    g.row[4].classes.add('Dead');
+    g.row[1].classes.add('Dead');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 4, 3, 1, 2], 'all party members are dead');
+});
+
+test('a confirmed automatic fallback yields to a returning member, without chasing scores', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '15:00';
+    g.row[1].classes.delete('InParty');
+    g.row[1].classes.add('Dead');
+    g.die();
+    const button = g.row[1].FindChild('SpectatePlayerButtonPanel');
+    button.enabled = false;
+    g.row[1].classes.delete('Dead');
+    g.advance(600);
+    assert.deepEqual(g.commands, [2]);
+    button.enabled = true;
+    g.advance();
+    g.row[3].classes.add('InParty');
+    g.advance();
+    assert.deepEqual(g.commands, [2, 1]);
+    g.watch(g.row[2]);
+    g.advance(3000);
+    assert.deepEqual(g.commands, [2, 1]);
+});
+
+test('crossing ten minutes while watching automatically yields to party but a manual camera stays put', () => {
+    for (const manual of [false, true]) {
+        const g = rankedPartyMatch();
+        g.clock.text = '9:59';
+        g.die();
+        if (manual) g.watch(g.row[3]);
+        g.clock.text = '10:00';
+        g.advance(2000);
+        assert.deepEqual(g.commands, manual ? [6] : [6, 1]);
+    }
+});
+
+test('a failed party return stays bounded through missing names, buttons and repeated disconnects', () => {
+    for (const change of ['button', 'name', 'connection']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '15:00';
+        const member = g.row[1];
+        member.classes.add('Disconnected');
+        g.die();
+        g.confirm = false;
+        member.classes.delete('InParty');
+        const label = member.FindChildrenWithClassTraverse('PlayerName')[0];
+        const button = member.FindChild('SpectatePlayerButtonPanel');
+        for (let i = 0; i < 4; i++) {
+            button.enabled = true;
+            label.text = 'Party';
+            member.classes.delete('Disconnected');
+            g.advance(400);
+            if (change === 'button') button.enabled = false;
+            if (change === 'name') label.text = '{s:player_name}';
+            if (change === 'connection') member.classes.add('Disconnected');
+            g.advance(1200);
+        }
+        assert.deepEqual(g.commands, [2, 1, 1], change);
+    }
+});
+
+test('a party return checks the current occupant even if an earlier member used that card', () => {
+    for (const marked of [true, false]) {
+        const g = rankedPartyMatch();
+        g.clock.text = '15:00';
+        const first = g.row[1];
+        if (!marked) first.classes.delete('InParty');
+        first.FindChildrenWithClassTraverse('PlayerName')[0].text = marked ? '{s:player_name}' : 'New player';
+        g.stats[1].killLabel.text = '20';
+        g.row[3].classes.add('InParty');
+        g.row[3].classes.add('Dead');
+        g.die();
+        g.row[3].classes.delete('Dead');
+        g.advance();
+        assert.deepEqual(g.commands, marked ? [1] : [1, 3]);
+    }
+});
+
+test('manual choice during a pending party return wins even when a marker disappears', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '18:00';
+    g.row[1].classes.add('Disconnected');
+    g.die();
+    g.confirm = false;
+    g.row[1].classes.delete('Disconnected');
+    g.advance(300);
+    g.row[1].classes.delete('InParty');
+    g.watch(g.row[4]);
+    g.advance(2000);
+    assert.deepEqual(g.commands, [2, 1]);
+    assert.match(g.messages.at(-1), /Following that choice/);
+});
+
+test('remembered priority follows a reordered card but never promotes a namesake, replacement or empty slot', () => {
+    for (const change of ['order', 'different name', 'empty', 'new card']) {
+        const g = rankedPartyMatch();
+        const card = g.row[1];
+        card.classes.delete('InParty');
+        g.clock.text = '13:00';
+        g.row[4].FindChildrenWithClassTraverse('PlayerName')[0].text = 'Party';
+        if (change === 'order') {
+            card.actualxoffset = 177;
+            g.row[3].actualxoffset = 0;
+        } else if (change === 'new card') {
+            const parent = card.GetParent();
+            const copy = match(['Party']).cards[1];
+            scores(copy, '0', '5k');
+            copy.actualxoffset = card.actualxoffset;
+            copy.parent = parent;
+            parent.children[parent.children.indexOf(card)] = copy;
+        } else {
+            card.FindChildrenWithClassTraverse('PlayerName')[0].text = change === 'empty' ? '' : 'Substitute';
+        }
+        g.die();
+        assert.deepEqual(g.commands, [change === 'order' ? 3 : 2], change);
+    }
+});
+
+test('a rebuilt portrait needs matching player and unique hero, even if hero appeared after the party flag', () => {
+    for (const change of ['same', 'duplicate', 'different hero', 'different name']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '20:00';
+        const old = g.row[1];
+        const hero = (card, text) => {
+            const info = card.FindChildrenWithClassTraverse('PlayerName')[0].GetParent();
+            new Panel(info, '', 'Label', 'HeroName').text = text;
+        };
+        old.classes.delete('InParty');
+        hero(old, 'private_hero');
+        g.advance(600);
+        const copy = match([change === 'different name' ? 'Other' : 'Party']).cards[1];
+        scores(copy, '0', '5k');
+        hero(copy, change === 'different hero' ? 'private_other' : 'private_hero');
+        if (change === 'duplicate') {
+            hero(g.row[4], 'private_hero');
+            g.row[4].FindChildrenWithClassTraverse('PlayerName')[0].text = 'Party';
+        }
+        const parent = old.GetParent();
+        parent.children[parent.children.indexOf(old)] = copy;
+        copy.parent = parent;
+        copy.actualxoffset = old.actualxoffset;
+        g.advance();
+        g.die();
+        assert.deepEqual(g.commands, [change === 'same' ? 1 : 2], change);
+        const log = g.messages.join('\n');
+        assert.doesNotMatch(log, /private_|\bParty\b|Substitute/);
+        if (change === 'same') {
+            assert.match(log, /InParty 0\. Remembered 1\./);
+            assert.match(log, /rule=remembered\/only/);
+        }
+    }
+});
+
+test('party memory survives a short roster gap followed by replay but never enters a new match or Brawl', () => {
+    for (const state of ['deathReplayActive', 'GameStatePostGame', 'connectedToHideout',
+        'GameStatePreGameWait', 'gStreetBrawl', 'clock restart', 'local disconnect']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '18:00';
+        g.advance();
+        g.row[1].classes.delete('InParty');
+        if (state === 'deathReplayActive') {
+            g.cards[0].classes.delete('LocalPlayer');
+            g.advance(310);
+            g.cards[0].classes.add('LocalPlayer');
+        }
+        if (state === 'clock restart') g.clock.text = '0:01';
+        else if (state === 'local disconnect') g.cards[0].classes.add('Disconnected');
+        else g.hud.classes.add(state);
+        g.advance(3500);
+        g.clock.text = '18:00';
+        g.cards[0].classes.delete('Disconnected');
+        if (state !== 'gStreetBrawl') g.hud.classes.delete(state);
+        g.die();
+        assert.deepEqual(g.commands, [state === 'deathReplayActive' ? 1 : 2], state);
+    }
+});
+
+test('losing the automatic fallback during a pending party return cannot double-click the returning ally', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '20:00';
+    g.row[1].classes.add('Dead');
+    g.die();
+    g.confirm = false;
+    g.row[1].classes.delete('Dead');
+    g.advance(300);
+    g.row[2].classes.add('Dead');
+    g.advance(300);
+    g.watch(g.row[1]);
+    g.advance(2000);
+    assert.deepEqual(g.commands, [2, 1]);
 });
