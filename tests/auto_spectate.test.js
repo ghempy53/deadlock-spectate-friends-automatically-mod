@@ -2109,3 +2109,282 @@ test('a stock nested spectate label is usable only when populated and unambiguou
     assert.match(g.messages.at(-1), /Confirmed portrait 2 via spectate bar/);
     assert.deepEqual(g.commands, [2]);
 });
+
+// Reconstruct the observed HUD signals. No simulated marker establishes
+// which camera frame a player saw or what caused a particular transition.
+function rankedEntry(localSlot, alive) {
+    const g = match(['private_A', 'InParty'], ['private_B'], ['private_C'], ['private_D'], ['private_E']);
+    const row = g.cards.slice(1);
+    row.splice(localSlot - 1, 0, g.cards[0]);
+    g.row = [null, ...row];
+    new Panel(g.top, 'GameTime', 'Label').text = '19:00';
+    row.forEach((card, i) => {
+        card.actualxoffset = 88 * i;
+        if (!alive.includes(i + 1)) card.classes.add('Dead');
+    });
+    scores(g.row[1], '21', '49k');
+    scores(g.row[2], '3', '20k');
+    scores(g.row[5], '3', '33k');
+    g.frameMs = 8;
+    g.advance(3900);
+    assert.deepEqual(g.commands, []);
+    return g;
+}
+
+function cameraLines(g) {
+    return g.messages.filter(m => m.startsWith('[Auto Spectate] Camera +'));
+}
+
+test('ranked entry separates the initial living portrait from a single score or party activation', () => {
+    for (const party of [true, false]) {
+        const g = rankedEntry(party ? 4 : 3, party ? [1, 2, 5, 6] : [2, 5]);
+        const target = party ? 1 : 5;
+        g.watch(g.row[2]);
+        g.hud.classes.add('spec_mode');
+        g.hud.classes.add('player_selected');
+        g.advance(g.frameMs);
+        assert.deepEqual(g.commands, [target]);
+        g.advance(1500);
+        assert.deepEqual(g.commands, [target]);
+        const lines = cameraLines(g);
+        assert.ok(lines.some(m => m.includes('before target=' + target) &&
+            m.includes('marks=2 bar=- mode=1 selected=1')));
+        assert.ok(lines.some(m => m.includes('match after=16ms target=' + target)));
+        assert.doesNotMatch(g.messages.join('\n'), /private_/);
+    }
+});
+
+test('a sole survivor wins with an absent, dead or conflicting pre-click target', () => {
+    for (const party of [false, true]) {
+        for (const dead of [[], [4], [4, 5]]) {
+            const target = party ? 1 : 2;
+            const g = rankedEntry(3, [target]);
+            g.confirm = false;
+            const { label } = spectateBar(g, dead.length ? 'private_C' : '');
+            for (const slot of dead) g.row[slot].classes.add('SpectatorTarget');
+            g.hud.classes.add('spec_mode');
+            // An independent bar update can agree even with no mock click response.
+            g.$.Schedule(0.032, () => { label.text = party ? 'private_A' : 'private_B'; });
+            g.advance(1600);
+            const lines = cameraLines(g);
+            const initial = lines.find(m => m.includes(' before '));
+            assert.ok(initial.includes('row=' + (party ? 'LDDDDD' : 'DLDDDD')));
+            assert.ok(initial.includes('marks=' + (dead.join(',') || '-') + ' bar=' + (dead.length ? '4' : '-')));
+            assert.ok(lines.some(m => m.includes('match after=') && m.includes('bar=' + target)));
+            assert.match(g.messages.join('\n'), /via spectate bar/);
+            assert.doesNotMatch(g.messages.join('\n'), /private_/);
+            assert.deepEqual(g.commands, [target]);
+        }
+    }
+});
+
+test('a transient dead marker before spectator mode is visible in the trace only', () => {
+    const g = rankedEntry(3, [2]);
+    g.watch(g.row[1]);
+    g.advance(16);
+    g.watch(null);
+    g.advance(16);
+    assert.deepEqual(g.commands, []);
+    g.hud.classes.add('spec_mode');
+    g.advance(2000);
+    assert.deepEqual(g.commands, [2]);
+    const lines = cameraLines(g);
+    assert.ok(lines.some(m => /wait .*marks=1 bar=- mode=0/.test(m)));
+    assert.ok(lines.some(m => /before .*marks=- bar=- mode=1/.test(m)));
+});
+
+test('conflicting visible bar and multiple living markers stay independent of target selection', () => {
+    for (const marked of [[1], [2], [1, 2]]) {
+        const g = rankedEntry(4, [1, 2, 5, 6]);
+        for (const slot of marked) g.row[slot].classes.add('SpectatorTarget');
+        const expected = marked[0] === 1 ? 2 : 1;
+        spectateBar(g, expected === 1 ? 'private_A' : 'private_B');
+        g.hud.classes.add('spec_mode');
+        g.advance(1500);
+        assert.ok(cameraLines(g).some(m => m.includes('marks=' + marked.join(',') + ' bar=' + expected)));
+        assert.deepEqual(g.commands, marked[0] === 1 ? [] : [1]);
+    }
+});
+
+test('diagnostic reads tolerate a stale bar or dead card and never leak player text', () => {
+    for (const stale of ['bar', 'dead', 'duplicate', 'unknown', 'collapsed']) {
+        const g = rankedEntry(3, [1, 2]);
+        const name = 'private_A';
+        const { spec } = spectateBar(g, stale === 'unknown' ? 'secret\n[Auto Spectate] spoof' : name);
+        const fail = () => { throw new TypeError('private stale marker'); };
+        if (stale === 'bar') spec.Children = fail;
+        if (stale === 'dead') {
+            const c = g.row[4];
+            const has = c.BHasClass.bind(c);
+            c.BHasClass = k => k === 'SpectatorTarget' ? fail() : has(k);
+        }
+        if (stale === 'duplicate') g.row[4].FindChildrenWithClassTraverse('PlayerName')[0].text = name;
+        if (stale === 'collapsed') spec.actuallayoutheight = 0;
+        g.watch(g.row[2]);
+        g.hud.classes.add('spec_mode');
+        g.advance(2000);
+        assert.deepEqual(g.commands, [1]);
+        const state = { bar: 'bar=?', dead: 'unreadable', duplicate: 'bar=ambiguous',
+            unknown: 'bar=unknown', collapsed: 'bar=-' }[stale];
+        assert.ok(cameraLines(g).some(m => m.includes(state)), stale);
+        assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|private|secret|spoof/);
+    }
+});
+
+test('the entry snapshot precedes synchronous camera changes while console writes follow dispatch', () => {
+    const g = laneMatch('0:59');
+    g.cards[0].classes.add('Dead');
+    g.advance(3800);
+    g.clock.text = '1:00';
+    g.hud.classes.add('spec_mode');
+    g.watch(g.cards[3]);
+    const oldLength = g.messages.length;
+    const send = g.$.DispatchEvent;
+    let seen;
+    g.$.DispatchEvent = (...args) => {
+        seen = g.messages.length;
+        send(...args);
+        g.watch(g.cards[1]);
+    };
+    g.advance(500);
+    assert.equal(seen, oldLength);
+    assert.deepEqual(g.commands, [2]);
+    assert.ok(cameraLines(g).some(m => /before .*marks=4 /.test(m)));
+    assert.ok(cameraLines(g).some(m => /match .*marks=2 /.test(m)));
+    assert.match(g.messages.join('\n'), /Dispatch \+\d+ms\. Poll work \d+ms/);
+});
+
+test('rapid dead-marker changes are bounded and cannot crowd out dispatch and confirmation', () => {
+    const g = rankedEntry(3, [2]);
+    for (let i = 0; i < 60; i++) {
+        g.watch(g.row[i % 2 ? 1 : 5]);
+        g.advance(8);
+    }
+    g.hud.classes.add('spec_mode');
+    g.advance(60000);
+    assert.equal(cameraLines(g).filter(m => m.includes(' wait ')).length, 8);
+    assert.equal(cameraLines(g).filter(m => / before | match /.test(m)).length, 2);
+    assert.deepEqual(g.commands, [2]);
+    g.respawn();
+    assert.match(g.messages.join('\n'), /Stopped spectating\. Attempts 1\./);
+});
+
+test('ranking skips unused score labels but rechecks newly eligible contenders on entry', () => {
+    for (const sole of [true, false]) {
+        const g = match(['chosen', 'InParty'], ['rival'], ['out', 'Dead']);
+        if (sole) {
+            g.cards[1].classes.delete('InParty');
+            g.cards[2].classes.add('Dead');
+            g.cards[3].classes.add('InParty');
+        }
+        const reads = { kills: 0, souls: 0 };
+        const labels = scores(g.cards[1], '3', '21k');
+        Object.defineProperty(labels.killLabel, 'text', { get() { reads.kills++; return '3'; } });
+        Object.defineProperty(labels.soulLabel, 'text', { get() { reads.souls++; return '21k'; } });
+        scores(g.cards[2], '9', '10k');
+        g.cards[0].classes.add('Dead');
+        g.advance(3900);
+        assert.deepEqual(reads, { kills: 0, souls: 0 });
+        g.cards[2].classes.delete('Dead');
+        g.cards[2].classes.add('InParty');
+        g.cards[1].classes.add('InParty');
+        g.hud.classes.add('spec_mode');
+        g.advance(g.frameMs);
+        assert.deepEqual(g.commands, [3]);
+        assert.deepEqual(reads, { kills: 1, souls: 0 });
+        assert.ok(cameraLines(g).some(m => /before .*rule=party\/kills/.test(m)));
+    }
+});
+
+test('the dispatch reason follows the latest ranking even when the chosen portrait stays the same', () => {
+    const g = rankedEntry(4, [1, 2, 5, 6]);
+    scores(g.row[6], '0', '15k');
+    g.row[1].classes.delete('InParty');
+    g.hud.classes.add('spec_mode');
+    g.advance(1000);
+    assert.deepEqual(g.commands, [1]);
+    assert.ok(cameraLines(g).some(m => /before .*rule=team\/kills/.test(m)));
+});
+
+test('staggered controls and a delayed death flag rerank before the first usable click', () => {
+    const g = rankedEntry(4, [1, 2, 5]);
+    const button = g.row[1].FindChild('SpectatePlayerButtonPanel');
+    button.actuallayoutheight = 0;
+    g.hud.classes.add('spec_mode');
+    g.advance(40);
+    assert.deepEqual(g.commands, []);
+    g.row[1].classes.add('Dead');
+    button.actuallayoutheight = 125;
+    g.advance(8);
+    assert.deepEqual(g.commands, [5]);
+    const lines = cameraLines(g);
+    assert.ok(lines.some(m => /target=1 button=blocked/.test(m)));
+    assert.ok(lines.some(m => /before target=5 button=ready rule=team\/souls/.test(m)));
+});
+
+test('a late short timer cannot displace a manual choice made after fallback', () => {
+    const g = laneMatch();
+    g.die();
+    g.cards[1].classes.add('Dead');
+    g.advance(160);
+    assert.deepEqual(g.commands, [2, 4]);
+    deathTimer(g.cards[1], '3');
+    g.watch(g.cards[5]);
+    g.advance(400);
+    g.cards[1].classes.delete('Dead');
+    g.advance(2000);
+    assert.deepEqual(g.commands, [2, 4]);
+    assert.match(g.messages.join('\n'), /Camera changed .*Portrait 6 at \+\d+ms/);
+});
+
+test('pending manual change survives a replay and a temporary missing roster without another click', () => {
+    const g = rankedEntry(4, [1, 2, 5, 6]);
+    g.confirm = false;
+    g.watch(g.row[2]);
+    g.hud.classes.add('spec_mode');
+    g.advance(24);
+    g.watch(g.row[5]);
+    g.advance(24);
+    g.hud.classes.add('deathReplayActive');
+    g.advance(1200);
+    g.hud.classes.delete('deathReplayActive');
+    g.row[4].classes.delete('LocalPlayer');
+    g.advance(200);
+    g.row[4].classes.add('LocalPlayer');
+    g.advance(4000);
+    assert.deepEqual(g.commands, [1]);
+    assert.ok(g.row[5].BHasClass('SpectatorTarget'));
+    assert.match(g.messages.join('\n'), /Following that choice\. Portrait 5/);
+    assert.doesNotMatch(g.messages.join('\n'), /Confirmed portrait/);
+});
+
+test('oscillating camera markers cannot flood F7 or exhaust the ability to switch', () => {
+    const g = match(['friend', 'InParty'], ['other']);
+    g.die();
+    for (let i = 0; i < 100; i++) {
+        g.watch(g.cards[i % 2 ? 1 : 2]);
+        g.advance(150);
+    }
+    assert.equal(g.messages.filter(m => m.includes('Camera changed')).length, 7);
+    assert.deepEqual(g.commands, [2]);
+    g.respawn();
+    assert.match(g.messages.join('\n'), /Attempts 1\. Camera changes 100\./);
+});
+
+test('slow confirmation limits optional reads while the first matching frame still wins', () => {
+    const g = rankedEntry(4, [1, 2, 5]);
+    g.confirm = false;
+    const { label } = spectateBar(g, 'private_B');
+    let reads = 0;
+    Object.defineProperty(label, 'text', { get() { reads++; return 'private_B'; } });
+    g.hud.classes.add('spec_mode');
+    g.watch(g.row[2]);
+    g.advance(840);
+    assert.ok(reads > 0 && reads < 30);
+    g.watch(g.row[1]);
+    g.advance(g.frameMs);
+    assert.match(g.messages.at(-1), /Confirmed portrait 1 via SpectatorTarget/);
+    assert.match(cameraLines(g).at(-1), /match after=8\d\dms .*marks=1 bar=2/);
+    g.advance(1500);
+    assert.deepEqual(g.commands, [1]);
+});

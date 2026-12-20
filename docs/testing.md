@@ -29,7 +29,9 @@ To test the button without friends, add a friendly hero bot and allow an enemy b
 
 ## Camera behavior
 
-With **Standard alone**, use one natural death. After the camera settles, switch manually to another living teammate. If a death replay interrupts, check who you are watching when it ends. Did your choice hold while that ally stayed alive? If the replay never occurred, leave that part open.
+With **Standard alone**, leave Tab closed and the camera untouched until it settles on one natural death. Note the first hero you see and the hero it settles on. Stop there. If they differ, compare that one transition with F7.
+
+For a separate replay check, switch manually to another living teammate after automatic selection. If a death replay interrupts, check whether the choice holds while that ally remains alive. Leave it open if no replay occurs.
 
 For an unexpected switch, report the mode, what appeared on screen and only the relevant `[Auto Spectate]` lines from `Local death detected` through respawn. Omit names and unrelated logs. Compare these stages before changing a setting.
 
@@ -37,9 +39,24 @@ For an unexpected switch, report the mode, what appeared on screen and only the 
 | --- | --- |
 | `Lane partner locked`, `InParty`, `Ranked by`, `Chose` | The mod read the roster or selected a target. Compare the six positions at 1:00. To check scores, leave Tab closed until the camera settles, then compare with the scoreboard. |
 | `Waiting for lane partner button` or `Waiting for spectator mode` | The selected control has yet to become usable. A living partner gets up to 400 ms from the first usable alternative. |
+| `Camera +…ms` | Milliseconds from detected death. `wait` samples the lead-in, `before` captures the poll before a click and `pending` samples the wait for feedback. `already` required no click. `match after=…ms` measures from the latest attempt to the matching HUD read. |
+| `Dispatch` | Time of the attempt relative to detected death. Poll work measures time from the start of the current poll to dispatch. |
 | `First click attempt`, `Before activation`, `Activating` | Count actual attempts and check the earlier watched portrait. A reported delay of 0 ms can still coincide with visible flicker. |
 | `Already watching` or `Confirmed` | The HUD showed that target. Only the latter follows a click on that portrait. Compare with what the camera actually showed. |
 | `Unconfirmed`, `Could not confirm`, `Activation failed`, `HUD read failed` | Separate missing feedback from a thrown activation or an unreadable panel. Keep the reported stage and error type. |
 | `Keeping watched teammate` or `Last death` | A watched countdown of 0–3 seconds can pause selection for at most four seconds. The summary measures from detected death to observed respawn, including an intervening replay when the session survives. |
 
 Before 10:00 the mod can return from an automatic fallback when the partner becomes available. A score change alone leaves a confirmed choice in place. Standard matches skip an incomparable stat, then keep a tied leader on screen or use the leftmost tied portrait. Street Brawl skips the click for a tied lead or missing kill counts among multiple contenders. After a team wipe the mod waits for someone to return.
+
+### Reading one camera sample
+
+```text
+Camera +3900ms before target=2 button=ready rule=team/only row=DLDDDD marks=1,4 bar=2 mode=1 selected=1
+```
+
+This constructed example has one living ally in slot 2. Two dead portraits carry the camera marker while the visible bar names 2. Compare with the next sample and what appeared on screen.
+
+- `row` follows all allied portraits left to right, including your own. `L` is a living teammate, `D` a dead portrait and `X` another unavailable slot. `marks` lists every marked slot, even dead ones.
+- `bar` reports a unique match across the row, `ambiguous` for duplicates, `unknown` for an unmatched name, `-` for no readable target and `?` for a read error. The console never prints the names. `mode` and `selected` track the HUD's spectator and player-selection classes.
+- `rule` describes the latest selection. `only` means one contender in the eligible group. `tie` includes incomplete comparisons. `button=lane` means a lane wait. `button=-` means the poll did not need to check the control.
+- Samples stop at HUD agreement, can miss brief changes and are capped per death. The respawn line counts attempts and observed switches. A switch alone cannot identify manual input. A click and a matching HUD do not prove which camera appeared first.
