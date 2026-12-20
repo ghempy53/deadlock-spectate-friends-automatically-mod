@@ -2,11 +2,11 @@
 
 ## Resume here
 
-[PR 15](https://github.com/ghempy53/deadlock-spectate-friends-automatically-mod/pull/15) shipped v14 at `e470c5d` on main. Its tree matches `d9fc2cd`. The [history](history.md) separates Windows observations from simulations. The [v13 review](review-2026-12.md) is a snapshot. Several of its recommendations shipped together in v14.
+**v15** keeps the native button and v14 priorities. Two ranked games had four visible flickers, all with one initial activation. Read the [match findings and offline comparison](history.md) before changing timing. The [v13 review](review-2026-12.md) is historical.
 
 Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the two VPKs to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next live question** — Does the first manual camera change stay selected through a death replay while that teammate remains alive? Use [one focused test](testing.md#camera-behavior) with the standard VPK. A score leader with an unusable button can still block selection outside the lane path. Look for a sustained `Button unavailable on portrait` before changing that rule.
+**Next live question** — If a different hero flashes first, do the [entry samples](testing.md#camera-behavior) show that portrait before activation, during confirmation, or neither? Use Standard. The old F7 output discarded dead targets. A real manual switch through replay, short revival and a persistently unavailable leading button remain separate open cases.
 
 ## How the HUD works
 
@@ -24,6 +24,14 @@ Both VPKs contain only `panorama/layout/base_hud.vxml_c` and `panorama/scripts/a
 One session tracks a death. Death replay suspends it. A missing row or local marker on the same bar gets a 500 ms grace period. A new local player, a new bar, an excluded mode or respawn ends the selection. Preserve manual choices, elapsed time and attempts through temporary gaps. Limit retries to one after a second per selection. Losing a target can start a new selection.
 
 `pollDelay()` normally waits 300 ms while idle and 150 ms during a death. Short frame checks cover spectator entry around 3–5 seconds, the 400 ms button window and pending confirmation for up to a second. Treat simulated frame timing as a model. The [community HUD lifecycle report](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) and [activation example](https://github.com/UnExploration/deadlock-ai-mod-kit/blob/7979fd937b268aeac51b7f9fbbb393cbfb81cfbe/docs/11-panorama-api.md#L63) are leads. Verify runtime effects separately.
+
+### Entry timing and diagnostics
+
+Plan while the death camera runs. Recheck eligibility and rank on the dispatch poll. Read each stat only for remaining contenders, with a separate occupancy check and the winning score for F7. Share the top bar's ancestry for one poll, discard it even on error and flush that poll's console output after selection. The pinned HUD and the community examples above establish no reliable earlier activation route.
+
+Keep two views separate. Selection uses the first living marker or one unique living match on the visible bar. `traceCamera()` inspects all ordered cards, including dead markers, and resolves the visible bar separately. A stale bar can disagree with a fresh marker or vice versa. Simulating either order showed that changing precedence can suppress a needed click or add a redundant one. A consistent earlier usable button or a reproducible wrong request would justify revisiting the decision.
+
+No additional callbacks run. Sample within the existing 3–5 second window, first 400 ms of entry and pending confirmation. Thin optional pending samples to at most 10 per second after 100 ms. Allow eight changed samples and eight action or outcome snapshots per death. Stop sampling on a match. Track later camera changes separately, with six details before a count-only summary. Never retain player text across polls or let a diagnostic failure affect dispatch.
 
 ## Verify without replacing either download
 
