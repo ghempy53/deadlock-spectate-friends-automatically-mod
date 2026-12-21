@@ -2,11 +2,11 @@
 
 ## Resume here
 
-**v18** drops the short revival hold, permits a local camera request only during a confirmed wipe and prioritizes the first living teammate back. Keep the v17 trace, normal priority rules, manual controls and poll schedule. The [Windows observations](history.md) through death 7 of the solo ranked test apply to v17. Both v16 Street Brawls are complete.
+**v18** drops the short revival hold, permits a local camera request only during a confirmed wipe and prioritizes the first living teammate back. Keep the v17 trace, normal priority rules, manual controls and poll schedule. The [completed solo ranked trace](history.md) showed three flickers on v17. Every request targeted a living teammate. The revised local v18 also drops a party member who dies during a pending switch. Both v16 Street Brawls are complete.
 
 Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the root VPK to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next live question** — During a natural v18 wipe, does Deadlock show the local model until the first living return? Compare the [F7 timeline](testing.md#camera-behavior) with the visible view. For the separate v17 flicker investigation, compare the first usable button, activation count and feedback on a clean and a flickering entry to the same hero before considering timing changes.
+**Next live question** — During a natural v18 wipe, does Deadlock show the local model until the first living return? Compare the [F7 timeline](testing.md#camera-behavior) with the visible view. The v17 clean and flickering entries to Pocket each used one request on the first available poll. Keep timing unchanged unless a new observation establishes an earlier usable route or a redundant activation.
 
 ## Steps to v1.0
 
@@ -48,7 +48,7 @@ Only `InParty` on the friendly card or its player name path can add a member. Th
 
 Use card identity with a temporary numeric comparison of the displayed name to guard against slot reuse. The adjacent `HeroName` label in the [portrait layout](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L81-L85) supplies another check. Rebinding a detached card requires a matching name check and a unique matching hero. The script has no account identifier for this check. Missing or changed labels can prevent recognition. Never print the comparison value or persist the roster.
 
-A death or teammate disconnect preserves the record. A new top bar, changed or disconnected local player, prolonged loss of the team row, match reset, excluded state or non-Standard mode clears it. A death replay suspends the roster grace period. From 10:00 an automatic selection outside the party may yield when a party member becomes available. Keep a confirmed living party member when scores change. A manual selection stays in control while the chosen ally remains available.
+A death or teammate disconnect preserves the record. Party memory grants priority only while the member is alive. If the member dies before a return is confirmed, cancel that request and restore the previously confirmed living choice. A late dead marker or unique dead bar match permits one recovery for that dispatch. Keep the interrupted member’s attempt count and retry deadline while the fallback is active. A different living camera choice still wins. Losing the fallback starts a fresh selection. A new top bar, changed or disconnected local player, prolonged loss of the team row, match reset, excluded state or non-Standard mode clears it. A death replay suspends the roster grace period. From 10:00 an automatic selection outside the party may yield when a party member becomes available. Keep a confirmed living party member when scores change. A manual selection stays in control while the chosen ally remains available.
 
 ### Entry timing and diagnostics
 

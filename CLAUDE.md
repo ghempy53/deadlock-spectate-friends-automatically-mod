@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Auto Spectate Friends is a HUD mod for Deadlock, a Valve Source 2 game. When the local player dies, it clicks an allied portrait's spectate button so the camera follows the best teammate. Before 10:00 that is the lane partner. After that it prefers party members, then other teammates, ranked by kills and then souls. Street Brawl uses kills only, and a tie means no click. The mod ships as one Standard VPK. `README.md` is the manual for players.
+Auto Spectate Friends is a HUD mod for Deadlock, a Valve Source 2 game. When the local player dies, it clicks an allied portrait's spectate button so the camera follows the best teammate. Before 10:00 that is the lane partner. After that it prefers party members, then other teammates, ranked by kills and then souls. Street Brawl uses kills only. A tie keeps a living camera in place. The mod ships as one Standard VPK. `README.md` is the manual for players.
 
 ## Files
 
@@ -36,6 +36,7 @@ There is no `package.json` and there are no dependencies. Keep it that way.
   - checks the previous target
   - drops dead targets even during short revives and rechecks eligibility before each click
   - after a confirmed wipe, follows the first living return until unavailable or you switch
+  - cancels pending returns to dead party members while retaining their retry limits
   - detects manual switches (`request.baseline`)
   - returns from an automatic fallback to the lane partner before 10:00, or to the match party from 10:00
   - clicks and confirms

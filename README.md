@@ -12,7 +12,7 @@ When you die, Auto Spectate uses Deadlock’s own spectator controls to follow a
 
 In Standard matches, teammates seen in your party keep priority for that match, even after a disconnect or party exit. The mod uses the in-game party marker. Steam friends who never appeared in your party count as regular teammates.
 
-The mod only picks living teammates. When the person you’re watching dies, it looks for someone alive right away, even during a short revive. Deadlock may briefly show another hero first.
+The mod only picks living teammates, even when you’re in a party. When the person you’re watching dies, it looks for someone alive right away, even during a short revive. Deadlock may briefly show another hero first.
 
 If your whole team dies, the mod tries to keep the camera on your own model until it sees the first teammate return. Deadlock controls whether it can show your model. The first teammate back takes priority over scores, lane and party.
 

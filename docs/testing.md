@@ -21,7 +21,7 @@ The current package has no test panel. If the version is missing, check the inst
 
 For v18, if a full team wipe happens naturally while you’re dead, watch the transition from your own model to the first teammate back. Save the corresponding `[Auto Spectate]` lines through that switch or your respawn. If the camera stays on a dead teammate, note the hero and stop there. There is no need to force a wipe.
 
-For the v17 flicker investigation, if you notice a flash, note the death number, the first hero you saw and the hero the camera settled on. One example is enough. After the match, save the corresponding `[Auto Spectate]` lines from `Death` through `Local player respawned` or the end of the match. Leave out names and unrelated messages. A short clip of that same transition can show frames that F7 misses.
+For a separate flicker report, if you notice a flash, note the death number, the first hero you saw and the hero the camera settled on. One example is enough. After the match, save the corresponding `[Auto Spectate]` lines from `Death` through `Local player respawned` or the end of the match. Leave out names and unrelated messages. A short clip of that same transition can show frames that F7 misses.
 
 If a party member reconnects naturally in a Standard match, check the first death after 10:00 with that ally alive. Leave the camera untouched until it settles. If the ally is the only available party member, look for `rule=remembered/only` when the party marker is gone or `rule=party/only` when it is still present. Either `already` or a single confirmed click can be correct. Stop there. There is no need to disconnect deliberately.
 
@@ -48,6 +48,7 @@ Times are relative to the first poll that detected the death unless indicated ot
 | `Team wipe` | All six allied portraits in Standard or four in Street Brawl showed death. Missing, hidden or disconnected players cannot establish a wipe. |
 | `wipe, self only` or `Wipe feedback` | The first line records one attempt to return to your model. The second records the observed indicators if the wipe lasts long enough. Only gameplay can confirm the view. |
 | `rule=first-return` or `Chose first return` | The first living teammate observed after a wipe wins even if a party member returns later. A living camera change takes precedence. |
+| `Party target died before confirmation` | The friend was alive when selected and died during the switch. The pending request ended. A late camera change to that dead friend can trigger one return to the last confirmed living teammate. |
 | `rule=resume-living` | A dead portrait reappeared after a confirmed living choice. The mod can request that same living choice once. A missing marker alone cannot trigger this. |
 | `Last death` | The summary measures from detected death to observed respawn, including an intervening replay when the session survives. |
 

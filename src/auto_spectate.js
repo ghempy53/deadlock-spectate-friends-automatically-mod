@@ -332,7 +332,7 @@
         }
         const brawl = hudClass(streetBrawl);
         const players = living.map(card => portrait(card, brawl)).filter(Boolean);
-        const party = players.filter(p => p.party);
+        const party = players.filter(p => p.party && !returnBlocked(p.card));
         // A retry can outlive the returning player's name, marker or connection.
         // Keep its budget while the original fallback is still available.
         if (!party.length && session.request && living.includes(session.request.partyFallback)) return null;
@@ -569,6 +569,8 @@
         if (!card) session.trace.tail = null;
         // A flickering death flag or a blocked return is not a second wipe.
         if (card && verified) session.selfRequested = false;
+        if (card && (!automatic || (session.request && session.request.partyFallback &&
+            card !== session.request.partyFallback))) session.interrupted = null;
         session.following = card;
         session.verified = verified;
         session.automatic = automatic;
@@ -668,10 +670,21 @@
         return ((now - session.startedAt) / 1000).toFixed(1) + 's';
     }
 
+    // A death cancels the camera request. Keep only its retry budget while
+    // the original fallback is alive, so a bouncing flag cannot renew it.
+    function interruptedReturn(card) {
+        return session.interrupted && session.interrupted.find(r => r.target === card);
+    }
+
+    function returnBlocked(card) {
+        const prior = interruptedReturn(card);
+        return prior && (prior.attempts >= 2 || pollStartedAt < prior.nextAt);
+    }
+
     function canReturnToParty(current, living, mode) {
         if (!session.verified || !matchParty || matchParty.elapsed === undefined || matchParty.elapsed < 600) return false;
         const candidate = matchParty.members.some(({ card }) => {
-            if (card === current || !living.includes(card) || !available(card, mode)) return false;
+            if (card === current || !living.includes(card) || returnBlocked(card) || !available(card, mode)) return false;
             const player = portrait(card);
             return player && player.party;
         });
@@ -707,7 +720,22 @@
         // Don't restart a pending return if the member's connection bounces
         // while the original fallback is still alive.
         const returning = session.request && living.includes(session.request.partyFallback);
-        if (previous && !living.includes(previous) && !returning) {
+        if (returning && !living.includes(previous) && cards.includes(previous) && dead(previous)) {
+            const { target, partyFallback, attempts, nextAt, clicked } = session.request;
+            const prior = (session.interrupted || []).filter(r => r.target !== target && cards.includes(r.target));
+            if (attempts) prior.push({ target, attempts, nextAt });
+            session.interrupted = prior;
+            // The fallback was confirmed before this promotion. If the game
+            // lands on the dead member late, recover that same living choice.
+            follow(partyFallback, { automatic: true });
+            if (clicked) {
+                session.recovered = false;
+                session.recoverAt = 0;
+            }
+            session.result = 'Party target died before confirmation. Resuming living fallback.';
+            status(session.result);
+        } else if (previous && !living.includes(previous) && !returning) {
+            session.interrupted = null;
             const reason = cards.indexOf(previous) < 0 ? 'left the team' :
                 previous.BHasClass('Disconnected') ? 'disconnected' :
                 dead(previous) ? 'died' : 'became unavailable';
@@ -799,8 +827,10 @@
             }
             if (!pending || pending.target !== best.card) {
                 const partyFallback = pending ? pending.partyFallback : (!partner && best.party && returnFrom);
+                const prior = partyFallback && interruptedReturn(best.card);
                 session.request = { target: best.card, baseline, returnFrom, partyFallback,
-                    firstReturn: best.firstReturn, attempts: pending ? pending.attempts : 0, nextAt: 0 };
+                    firstReturn: best.firstReturn, nextAt: 0,
+                    attempts: Math.max(pending ? pending.attempts : 0, prior ? prior.attempts : 0) };
                 session.wipe = null;
                 log('Chose ' + (best.firstReturn ? 'first return' :
                     best.lane ? 'lane partner' : best.party ? 'party member' : 'teammate') +

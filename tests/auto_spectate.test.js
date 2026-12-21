@@ -3142,3 +3142,105 @@ test('a dead Brawl camera with tied allies uses the first available living leade
     g.advance(3000);
     assert.deepEqual(g.commands, [3]);
 });
+
+test('a party death during an unconfirmed return releases a late dead camera immediately', () => {
+    for (const remembered of [false, true]) for (const flag of ['Dead', 'PermaDeath']) {
+        for (const view of ['late marker', 'late bar', 'ignored', 'manual', 'blocked', 'respawn']) {
+            const g = rankedPartyMatch();
+            g.clock.text = '16:00';
+            const member = g.row[1], fallback = g.row[2];
+            member.FindChildrenWithClassTraverse('PlayerName')[0].text = 'private_ally';
+            g.advance(600);
+            if (remembered) member.classes.delete('InParty');
+            member.classes.add('Dead');
+            g.die();
+            const button = fallback.FindChild('SpectatePlayerButtonPanel');
+            const bar = spectateBar(g, '');
+            const send = g.$.DispatchEvent;
+            let deadClicks = 0;
+            g.$.DispatchEvent = (e, b, m) => {
+                const p = b.GetParent();
+                if (p.BHasClass('Dead') || p.BHasClass('PermaDeath')) deadClicks++;
+                g.confirm = p !== member;
+                send(e, b, m);
+                if (p !== member) return;
+                g.$.Schedule(0.064, () => {
+                    member.classes.add(flag);
+                    if (view === 'manual') g.watch(g.row[4]);
+                    if (view === 'blocked') button.enabled = false;
+                });
+                g.$.Schedule(0.096, () => {
+                    if (view === 'late bar') {
+                        g.watch(null);
+                        bar.label.text = 'private_ally';
+                    } else if (view !== 'ignored' && view !== 'manual') g.watch(member);
+                });
+            };
+            member.classes.delete('Dead');
+            if (view === 'respawn') g.$.Schedule(0.220, () => g.cards[0].classes.delete('Dead'));
+            g.advance(500);
+            const active = view === 'late marker' || view === 'late bar';
+            assert.deepEqual(g.commands, active ? [2, 1, 2] : [2, 1], view);
+            button.enabled = true;
+            g.advance(5000);
+            assert.deepEqual(g.commands, active || view === 'blocked' ? [2, 1, 2] : [2, 1], view);
+            assert.equal(deadClicks, 0);
+            if (view !== 'respawn') assert.ok(g.row[view === 'manual' ? 4 : 2].BHasClass('SpectatorTarget'));
+            assert.match(g.messages.join('\n'), /Party target died before confirmation/);
+            assert.doesNotMatch(g.messages.join('\n'), /Waiting for a populated teammate portrait|HUD read failed|private_ally/);
+        }
+    }
+});
+
+test('bouncing deaths cannot renew a party return budget or block a subsequent living selection', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '16:00';
+    const member = g.row[1];
+    member.classes.add('Dead');
+    g.die();
+    g.confirm = false;
+    for (let i = 0; i < 8; i++) {
+        member.classes.delete('Dead');
+        g.advance(300);
+        member.classes.add('Dead');
+        g.advance(300);
+    }
+    assert.deepEqual(g.commands, [2, 1, 1]);
+    g.confirm = true;
+    g.row[3].classes.add('InParty');
+    g.advance(2000);
+    assert.deepEqual(g.commands, [2, 1, 1, 3]);
+});
+
+test('each dispatched party return can recover from its own late death marker exactly once', () => {
+    for (const remembered of [false, true]) for (const flag of ['Dead', 'PermaDeath']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '16:00';
+        const member = g.row[1];
+        if (remembered) member.classes.delete('InParty');
+        member.classes.add(flag);
+        g.die();
+        const send = g.$.DispatchEvent;
+        g.$.DispatchEvent = (e, b, m) => {
+            g.confirm = b.GetParent() !== member;
+            send(e, b, m);
+            if (g.confirm) return;
+            g.$.Schedule(0.064, () => member.classes.add(flag));
+            g.$.Schedule(0.096, () => g.watch(member));
+        };
+        for (let i = 0; i < 2; i++) {
+            member.classes.delete(flag);
+            g.advance(1500);
+        }
+        assert.deepEqual(g.commands, [2, 1, 2, 1, 2]);
+        assert.ok(g.row[2].BHasClass('SpectatorTarget'));
+        member.classes.delete(flag);
+        g.advance(4000);
+        assert.deepEqual(g.commands, [2, 1, 2, 1, 2]);
+        g.$.DispatchEvent = send; // Stop simulating another death on every future request.
+        g.confirm = true;
+        g.row[2].classes.add('Dead');
+        g.advance();
+        assert.deepEqual(g.commands, [2, 1, 2, 1, 2, 1], 'the old retry limit expires with its fallback');
+    }
+});
