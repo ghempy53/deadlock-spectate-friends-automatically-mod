@@ -1,4 +1,4 @@
-"""Compile and verify the standard and Sandbox Check versions of Auto Spectate."""
+"""Compile and verify the Standard Auto Spectate package."""
 
 import argparse
 import hashlib
@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 SOURCE = ROOT / "src" / "auto_spectate.js"
 STANDARD = ROOT / "auto-spectate.vpk"
-SANDBOX = ROOT / "auto-spectate-sandbox-check.vpk"
 CLI = (os.environ.get("MODLOCK") or shutil.which("modlock", path=str(ROOT / ".tools"))
        or shutil.which("modlock"))
 REV = "f01138fa6ce761352d3e3cc76661d6b9731602ad"
@@ -53,26 +52,6 @@ def patch():
     return layout.replace("</styles>", "</styles>\n" + scripts)
 
 
-def add_indicator(layout, version):
-    # Keep the status panel outside the game-owned HUD. The game recreates
-    # the top bar during map transitions and UI mods can replace its layout.
-    anchor = '<CitadelHud id="Hud" hittest="false" />'
-    if layout.count(anchor) != 1:
-        raise ValueError("Cannot locate the HUD for the Sandbox Check panel")
-    indicator = f"""
-        <Panel id="ASCheck" hittest="false" hittestchildren="false"
-            style="horizontal-align: center; vertical-align: top; margin-top: 172px; width: 478px; height: fit-children; padding-bottom: 8px; background-color: #131D24F5; border: 1px solid #566969; border-radius: 6px; z-index: 300;">
-            <Label id="ASCheckTitle" hittest="false" text="AUTO SPECTATE   /   {version.upper()}   /   LAYOUT ONLY"
-                style="horizontal-align: center; margin-top: 8px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 17px; font-weight: bold; color: #FFCB7C;" />
-            <Label id="ASCheckDetail" hittest="false" text="Waiting for the script to update this panel"
-                style="horizontal-align: center; margin-top: 34px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 16px; color: #EDF3F3;" />
-            <Label id="ASCheckResult" hittest="false"
-                style="visibility: collapse; horizontal-align: center; margin-top: 60px; width: 452px; height: 24px; text-align: center; text-overflow: shrink; white-space: nowrap; font-size: 16px; color: #FFCB7C;" />
-        </Panel>
-    """
-    return layout.replace(anchor, anchor + indicator)
-
-
 def structure(element):
     return element.tag, element.attrib, [structure(child) for child in element]
 
@@ -89,44 +68,38 @@ def verify(archive, layout, code):
     compiled = ET.fromstring(decompile(LAYOUT + ".vxml_c"))
     if compiled.find("./Panel[@class='WindowRoot']/CitadelHud[@id='Hud']") is None:
         raise ValueError("The stock CitadelHud must remain inside WindowRoot")
-    indicator = compiled.find("./Panel/Panel[@id='ASCheck']")
-    if (indicator is not None) != (archive.name == SANDBOX.name):
-        raise ValueError(f"Unexpected status panel configuration in {archive.name}")
+    if compiled.find(".//*[@id='ASCheck']") is not None:
+        raise ValueError("Standard must not contain the development panel")
     if structure(compiled) != structure(ET.fromstring(layout)):
         raise ValueError("Compiled base HUD does not match the patched layout")
     if decompile(SCRIPT + ".vjs_c") != code:
         raise ValueError("Auto Spectate JavaScript changed during compilation")
 
 
-def check_release(tmp, version):
-    # Compare the entire verified rebuild. A shorter script can be a substring
-    # of a stale package, and a text search cannot verify the layout or paths.
+def check_release(archive, version):
+    # Check the entire rebuild. A substring match cannot verify the layout or paths.
+    if set(ROOT.glob("*.vpk")) != {STANDARD}:
+        raise SystemExit(f"Expected only {STANDARD.name} in the repository root.")
+    data = archive.read_bytes()
+    if STANDARD.read_bytes() != data:
+        raise SystemExit(f"{STANDARD.name} differs from the verified build. Run python3 tools/build.py.")
+    digest = hashlib.sha256(data).hexdigest()
+    label = f"Standard {version}"
     checker = (ROOT / "tools/Check-AutoSpectate.ps1").read_text(encoding="utf-8")
-    for dest, variant in ((STANDARD, "Standard"), (SANDBOX, "Sandbox Check")):
-        data = (tmp / dest.name).read_bytes()
-        if not dest.is_file() or dest.read_bytes() != data:
-            raise SystemExit(f"{dest.name} differs from the verified build. Run python3 tools/build.py.")
-        digest = hashlib.sha256(data).hexdigest()
-        label = f"{variant} {version}"
-        if not re.search(rf"^\s*'{digest}'\s*=\s*'{label}'\s*$", checker, re.MULTILINE):
-            raise SystemExit(f"Update Check-AutoSpectate.ps1 with the hash for {label}.")
-        print(f"Verified {dest.name} ({label}) {digest}")
+    first = re.search(r"^\s*'([0-9a-f]{64})'\s*=\s*'([^']+)'", checker, re.MULTILINE)
+    if not first or first.groups() != (digest, label):
+        raise SystemExit(f"Put the hash for {label} first in Check-AutoSpectate.ps1.")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    # Allow historical versions in the install guide. Every example of
-    # the current console and panel strings must agree, even if repeated.
-    if not re.search(rf"Sandbox Check {version}\b", readme):
-        raise SystemExit(f"Missing Sandbox Check {version} in README.md")
-    for pattern, label in ((r"Loaded\. Diagnostics v\d+\.", f"Loaded. Diagnostics {version}."),
-                           (r"V\d+ / LAYOUT ONLY", f"{version.upper()} / LAYOUT ONLY"),
-                           (r"V\d+ / RUNNING", f"{version.upper()} / RUNNING")):
-        if set(re.findall(pattern, readme)) != {label}:
-            raise SystemExit(f"Missing or stale release label in README.md: expected {label}")
+    expected = f"Loaded. Diagnostics {version}."
+    if set(re.findall(r"Loaded\. Diagnostics v\d+\.", readme)) != {expected}:
+        raise SystemExit(f"Missing or stale version in README.md. Expected {expected}")
+    print(f"Verified {STANDARD.name} ({label}) {digest}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true",
-                        help="Verify the shipped VPKs and version labels without replacing either VPK.")
+                        help="Verify the shipped VPK and version labels without replacing the VPK.")
     args = parser.parse_args()
     if run("version").decode().split()[-1] != "v0.1.150":
         raise ValueError("Use Modlock v0.1.150 to reproduce this build")
@@ -136,8 +109,7 @@ def main():
     if len(versions) != 1:
         raise ValueError("Expected one release version constant in src/auto_spectate.js")
     version = versions[0].decode("ascii")
-    standard = patch()
-    layouts = {STANDARD: standard, SANDBOX: add_indicator(standard, version)}
+    layout = patch()
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         stage = Path(tmp) / "auto_spectate"
         script = stage / (SCRIPT + ".js")
@@ -145,19 +117,16 @@ def main():
         script.parent.mkdir(parents=True)
         xml.parent.mkdir(parents=True)
         script.write_bytes(code)
-        for dest, layout in layouts.items():
-            xml.write_bytes(layout.encode())
-            archive = Path(tmp) / dest.name
-            run("panorama", "compile", "-o", archive, stage)
-            verify(archive, layout, code)
+        xml.write_bytes(layout.encode())
+        archive = Path(tmp) / STANDARD.name
+        run("panorama", "compile", "-o", archive, stage)
+        verify(archive, layout, code)
 
         if args.check:
-            return check_release(Path(tmp), version)
+            return check_release(archive, version)
 
-        # Only replace the packaged builds once both have passed verification.
-        for dest in layouts:
-            (Path(tmp) / dest.name).replace(dest)
-            print(hashlib.sha256(dest.read_bytes()).hexdigest(), dest.name)
+        archive.replace(STANDARD)
+        print(hashlib.sha256(STANDARD.read_bytes()).hexdigest(), STANDARD.name)
 
 
 if __name__ == "__main__":

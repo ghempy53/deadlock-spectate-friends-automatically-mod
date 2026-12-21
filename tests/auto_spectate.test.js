@@ -1160,6 +1160,11 @@ test('respawning cancels a pending retry', () => {
     assert.deepEqual(g.commands, [2]);
 });
 
+// A passive follow-up sample can come after the final selection message.
+function lastSelectionMessage(g) {
+    return g.messages.filter(m => !m.startsWith('[Auto Spectate] Follow +')).at(-1);
+}
+
 function spectateBar(g, name) {
     const gameplay = new Panel(g.core, 'gameplay_hud');
     const container = new Panel(gameplay, 'spectate_container');
@@ -1174,7 +1179,7 @@ test('recognizes a unique watched name when only the spectate bar updates', () =
     spectateBar(g, 'Amy');
     g.die();
     assert.deepEqual(g.commands, []);
-    assert.match(g.messages.at(-1), /Already watching portrait 3 via spectate bar/);
+    assert.match(lastSelectionMessage(g), /Already watching portrait 3 via spectate bar/);
     g.cards[2].classes.add('Dead');
     g.advance();
     assert.deepEqual(g.commands, [2]);
@@ -1196,7 +1201,7 @@ test('a name left over between deaths cannot turn the initial camera into a manu
     g.watch(g.cards[1]);
     g.advance();
     assert.deepEqual(g.commands, [3]);
-    assert.match(g.messages.at(-1), /Confirmed portrait 3 via SpectatorTarget/);
+    assert.match(lastSelectionMessage(g), /Confirmed portrait 3 via SpectatorTarget/);
     g.watch(g.cards[3]); // A later manual switch still wins.
     g.advance(2500);
     assert.deepEqual(g.commands, [3]);
@@ -1214,7 +1219,7 @@ test('a hidden or collapsed spectate bar cannot confirm a click in spectator mod
         assert.doesNotMatch(g.messages.join('\n'), /Already watching|Confirmed/);
         Object.assign(spec, { visible: true, actuallayoutheight: 100 });
         g.advance();
-        assert.match(g.messages.at(-1), /Confirmed portrait 2 via spectate bar/);
+        assert.match(lastSelectionMessage(g), /Confirmed portrait 2 via spectate bar/);
         assert.deepEqual(g.commands, [2]);
     }
 });
@@ -1225,7 +1230,7 @@ test('a visible laid-out bar still identifies the target without a mode class', 
     Object.assign(spec, { visible: true, actuallayoutheight: 100 });
     g.cards[0].classes.add('Dead');
     g.advance();
-    assert.match(g.messages.at(-1), /Already watching portrait 2 via spectate bar/);
+    assert.match(lastSelectionMessage(g), /Already watching portrait 2 via spectate bar/);
     assert.deepEqual(g.commands, []);
 });
 
@@ -1428,26 +1433,29 @@ test('startup identifies missing HUD panels, empty portraits and missing local p
     assert.deepEqual(g.commands, []);
 });
 
-test('standard F7 records the starting portrait and one outcome per death without a panel', () => {
+function deathSummaries(g) {
+    return g.messages.filter(m => m.startsWith('[Auto Spectate] Last death /'));
+}
+
+test('F7 records the starting portrait and one outcome per death without adding UI', () => {
     const g = match(['private teammate'], ['private friend', 'InParty']);
-    const summaries = () => g.messages.filter(m => m.startsWith('[Auto Spectate] Last death /'));
     g.watch(g.cards[1]);
     g.die();
     g.advance(5000);
-    assert.deepEqual(summaries(), []);
+    assert.deepEqual(deathSummaries(g), []);
     g.respawn();
     g.advance(60000);
-    assert.equal(summaries().length, 1);
-    assert.match(summaries()[0], /Last death \/ \d+\.\ds \/ Confirmed portrait 3 via SpectatorTarget\./);
+    assert.equal(deathSummaries(g).length, 1);
+    assert.match(deathSummaries(g)[0], /Last death \/ \d+\.\ds \/ Confirmed portrait 3 via SpectatorTarget\./);
     g.watch(g.cards[2]);
     g.die();
     g.respawn();
-    assert.equal(summaries().length, 2);
-    assert.match(summaries()[1], /Already watching portrait 3 via SpectatorTarget\./);
+    assert.equal(deathSummaries(g).length, 2);
+    assert.match(deathSummaries(g)[1], /Already watching portrait 3 via SpectatorTarget\./);
     const before = g.messages.filter(m => m.includes('Before activation /'));
     assert.deepEqual(before, ['[Auto Spectate] Before activation / 0.0s / Watching portrait 2.']);
     assert.deepEqual(g.commands, [3]);
-    assert.equal(g.root.FindChild('ASCheck'), null);
+    assert.deepEqual(g.root.Children(), [g.hud]);
     assert.doesNotMatch(g.messages.join('\n'), /private/);
 });
 
@@ -1553,7 +1561,7 @@ test('a respawn during a replay reports the original result once the same local 
     assert.doesNotMatch(g.messages.join('\n'), /Last death|respawned/);
     g.hud.classes.delete('deathReplayActive');
     g.advance(2000);
-    const summaries = g.messages.filter(m => m.includes('Last death /'));
+    const summaries = deathSummaries(g);
     assert.equal(summaries.length, 1);
     assert.match(summaries[0], /Confirmed portrait 2/);
     assert.deepEqual(g.commands, [2]);
@@ -1585,21 +1593,23 @@ for (const change of ['GameStatePostGame', 'replacement local player']) {
 
 test('a brief roster gap immediately before replay does not expire the camera choice during replay', () => {
     const g = laneMatch('12:00');
-    const { detail } = sandboxCheck(g);
     g.die();
     g.watch(g.cards[4]);
     g.advance();
     g.cards[0].classes.delete('LocalPlayer');
     g.advance(200);
-    assert.match(detail.text, /Waiting for the LocalPlayer/);
+    assert.match(g.messages.at(-1), /Waiting for the LocalPlayer/);
     g.cards[0].classes.add('LocalPlayer');
     g.hud.classes.add('deathReplayActive');
     g.advance(3000);
-    assert.match(detail.text, /Paused during deathReplayActive/);
+    assert.match(g.messages.at(-1), /Paused during deathReplayActive/);
     g.hud.classes.delete('deathReplayActive');
     g.advance();
-    assert.match(detail.text, /Camera changed/);
+    assert.ok(g.cards[4].BHasClass('SpectatorTarget'));
     assert.deepEqual(g.commands, [4]);
+    g.respawn();
+    assert.equal(deathSummaries(g).length, 1);
+    assert.match(deathSummaries(g)[0], /Camera changed.*Portrait 5/);
 });
 
 test('a death replay cannot renew exhausted attempts for an ignored selection', () => {
@@ -1627,77 +1637,58 @@ test('a death replay cancels retries and reports why the camera is paused', () =
     g.confirm = true;
     g.advance();
     assert.deepEqual(g.commands, [2, 2]);
-    assert.match(g.messages.at(-1), /Confirmed portrait 2/);
+    assert.match(lastSelectionMessage(g), /Confirmed portrait 2/);
 });
 
-function sandboxCheck(g) {
-    const box = new Panel(g.root, 'ASCheck');
-    const title = new Panel(box, 'ASCheckTitle', 'Label');
-    title.style = {};
-    const detail = new Panel(box, 'ASCheckDetail', 'Label');
-    const result = new Panel(box, 'ASCheckResult', 'Label');
-    result.style = {};
-    return { title, detail, result };
-}
-
-test('the non-interactive status panel shows a live timer, HUD state and missing local marker', () => {
+test('a death while the local marker is missing waits until the player can be identified', () => {
     const g = match(['Amy']);
-    const { title, detail } = sandboxCheck(g);
-    g.advance(500);
-    assert.ok(title.text.includes(version.toUpperCase() + '   /   RUNNING'));
-    assert.match(title.text, /RUNNING.+1s/);
-    assert.match(detail.text, /HUD ready/);
     g.cards[0].classes.delete('LocalPlayer');
-    g.advance(1000);
-    assert.match(title.text, /RUNNING.+2s/);
-    assert.match(detail.text, /Waiting for the LocalPlayer marker/);
+    g.die();
+    assert.match(g.messages.at(-1), /Waiting for the LocalPlayer marker/);
     assert.deepEqual(g.commands, []);
     g.cards[0].classes.add('LocalPlayer');
-    g.die();
-    assert.match(detail.text, /Confirmed portrait 2/);
+    g.advance();
+    assert.deepEqual(g.commands, [2]);
     g.respawn();
-    assert.match(detail.text, /HUD ready/);
+    assert.match(deathSummaries(g)[0], /Confirmed portrait 2/);
+    assert.match(g.messages.at(-1), /HUD ready/);
 });
 
 test('the base HUD reports startup before the match HUD, its core or the top bar exists', () => {
     const g = match(['Amy']);
     g.root.children = [];
-    const { title, detail } = sandboxCheck(g);
     g.reload();
     g.advance(9000);
-    assert.match(title.text, /RUNNING/);
-    assert.equal(detail.text, 'Waiting for Hud.');
     assert.match(g.messages.at(-1), /Status after 8s. Waiting for Hud\./);
     g.root.children.push(g.hud);
     g.hud.children = [];
     g.advance();
-    assert.equal(detail.text, 'Waiting for HudCore.');
+    assert.match(g.messages.at(-1), /Waiting for HudCore\./);
     g.hud.children.push(g.core);
     g.core.children = [];
     g.advance();
-    assert.equal(detail.text, 'Waiting for TopBar.');
+    assert.match(g.messages.at(-1), /Waiting for TopBar\./);
     g.core.children.push(g.top);
     g.advance();
-    assert.match(detail.text, /HUD ready/);
+    assert.match(g.messages.at(-1), /HUD ready/);
     g.die();
     assert.deepEqual(g.commands, [2]);
 });
 
 test('the base HUD survives top bar destruction and drops pending camera requests', () => {
     const g = match(['Aaron'], ['Zoe', 'InParty']);
-    const { title, detail } = sandboxCheck(g);
     g.confirm = false;
     g.die();
     g.top.IsValid = () => false;
     g.advance(15000);
     assert.deepEqual(g.commands, [3]);
-    assert.match(title.text, /RUNNING.+16s/);
-    assert.equal(detail.text, 'Waiting for TopBar.');
+    assert.match(g.messages.at(-1), /Waiting for TopBar\./);
+    assert.deepEqual(deathSummaries(g), []);
     const next = match(['Aaron'], ['Zoe']);
     g.core.children = [next.top];
     next.top.parent = g.core;
     g.advance();
-    assert.match(detail.text, /HUD ready/);
+    assert.match(g.messages.at(-1), /HUD ready/);
     next.cards[0].classes.add('Dead');
     g.advance(500);
     assert.deepEqual(g.commands, [3, 2]);
@@ -1732,64 +1723,57 @@ test('replacing an attached bar or local slot without a gap retires the previous
     }
 });
 
-test('Sandbox Check reads only a valid clock from the current top bar and never logs its text', () => {
-    const g = match();
-    new Panel(g.root, 'GameTime', 'Label').text = '99:59';
-    const clock = new Panel(new Panel(g.top, '', 'Panel', 'GameClock'), 'GameTime', 'Label');
-    const { title } = sandboxCheck(g);
-    clock.text = ' 2:35 ';
-    g.advance(500);
-    assert.match(title.text, /RUNNING.+1s.+2:35$/);
-    clock.text = '02:36';
-    g.advance();
-    assert.match(title.text, /RUNNING.+2s.+02:36$/);
-    for (const text of ['{s:game_clock}', '2:66', 'private', '0:01 extra']) {
-        clock.text = text;
-        g.advance();
-        assert.match(title.text, /RUNNING.+\d+s$/);
+test('lane selection uses only a valid top bar clock and never logs malformed text', () => {
+    for (const time of [' 2:35 ', '02:36', '{s:game_clock}', '2:66', 'private', '0:01 extra']) {
+        const g = laneMatch(time);
+        // A different clock can precede the match HUD in a customized layout.
+        new Panel(g.root, 'GameTime', 'Label').text = '99:59';
+        g.root.children.reverse();
+        g.die();
+        const valid = time === ' 2:35 ' || time === '02:36';
+        assert.deepEqual(g.commands, [valid ? 2 : 4], time);
+        assert.doesNotMatch(g.messages.join('\n'), /private|game_clock|2:66|0:01 extra/);
     }
-    assert.doesNotMatch(g.messages.join('\n'), /private|game_clock|2:35|02:36|99:59/);
 });
 
-test('an unavailable F7 logger cannot prevent the status panel or spectating from starting', () => {
+test('an unavailable F7 logger cannot prevent spectating or later respawn reports', () => {
     const g = match(['Zoe']);
-    const { title, detail } = sandboxCheck(g);
+    const log = g.$.Msg;
     g.$.Msg = () => { throw new Error('console unavailable'); };
     g.reload();
     g.advance();
-    assert.match(title.text, /RUNNING/);
-    assert.match(detail.text, /HUD ready/);
     g.die();
     assert.deepEqual(g.commands, [2]);
-    assert.match(detail.text, /Confirmed portrait 2/);
+    assert.ok(g.cards[1].BHasClass('SpectatorTarget'));
+    g.$.Msg = log;
+    g.respawn();
+    assert.match(deathSummaries(g)[0], /Confirmed portrait 2/);
 });
 
 test('a still-running v2 loop is reported instead of sending competing clicks', () => {
     const g = match(['Aaron']);
-    const { detail } = sandboxCheck(g);
     g.top.__autoSpectate = {};
     g.die();
     g.advance(10000);
-    assert.match(detail.text, /Older Auto Spectate detected/);
+    assert.match(g.messages.at(-1), /Older Auto Spectate detected/);
     assert.deepEqual(g.commands, []);
 });
 
 test('the transition out of the Hideout reuses the root without a stale camera selection', () => {
     const g = match(['Aaron'], ['Zoe', 'InParty']);
-    const { detail } = sandboxCheck(g);
     g.hud.classes.add('connectedToHideout');
     g.die();
     assert.deepEqual(g.commands, []);
-    assert.equal(detail.text, 'Paused during connectedToHideout.');
+    assert.match(g.messages.at(-1), /Paused during connectedToHideout\./);
     g.respawn();
     g.hud.classes.delete('connectedToHideout');
     g.advance();
-    assert.match(detail.text, /HUD ready/);
+    assert.match(g.messages.at(-1), /HUD ready/);
     g.die();
     assert.deepEqual(g.commands, [3]);
 });
 
-test('a short Sandbox death activates a late button at every poll offset, even with a blank dummy', () => {
+test('a short Hero Sandbox death activates a late button at every poll offset, even with a blank dummy', () => {
     for (let offset = 0; offset < 300; offset++) {
         const g = match([''], ['Zoe']);
         g.advance(offset);
@@ -1948,13 +1932,12 @@ test('a visibly laid out portrait works without an ancestor mode class', () => {
 
 test('a whole death without any clickable portrait reports the wait after respawn', () => {
     const g = match(['Amy']);
-    const { result } = sandboxCheck(g);
     g.cards[0].classes.add('Dead');
     g.advance(5000);
     g.respawn();
     assert.deepEqual(g.activations, []);
-    assert.match(result.text, /Last death.+[0-9]s.+Waiting for spectator mode/);
-    assert.ok(g.messages.includes('[Auto Spectate] ' + result.text));
+    assert.equal(deathSummaries(g).length, 1);
+    assert.match(deathSummaries(g)[0], /Last death.+[0-9]s.+Waiting for spectator mode/);
 });
 
 test('respawning before the early request leaves the camera alone', () => {
@@ -1970,7 +1953,6 @@ test('two short deaths survive absent class search and distinguish a request fro
     const g = match(['Dummy'], ['Amy']);
     scores(g.cards[1], '0', '600');
     scores(g.cards[2], '1', '800');
-    const { result } = sandboxCheck(g);
     g.cards[1].FindChild('PlayerNameNWContainer').FindChildrenWithClassTraverse = undefined;
     g.cards[2].FindChild('PlayerNameNWContainer').FindChildrenWithClassTraverse = () => null;
     g.confirm = false;
@@ -1978,23 +1960,21 @@ test('two short deaths survive absent class search and distinguish a request fro
     g.advance(3000);
     g.respawn();
     assert.deepEqual(g.commands, [3, 3]);
-    assert.match(result.text, /Last death.+unconfirmed portrait 3.+attempt 2\/2/i);
-    assert.ok(g.messages.includes('[Auto Spectate] ' + result.text));
+    assert.equal(deathSummaries(g).length, 1);
+    assert.match(deathSummaries(g)[0], /Last death.+unconfirmed portrait 3.+attempt 2\/2/i);
     assert.equal(g.messages.filter(m => /Before activation .*No watched portrait detected/.test(m)).length, 2);
-    assert.equal(result.style.visibility, 'visible');
     g.confirm = true;
     g.die();
-    assert.equal(result.text, '');
-    assert.equal(result.style.visibility, 'collapse');
+    assert.equal(deathSummaries(g).length, 1);
     g.respawn();
     g.advance(10000);
     assert.deepEqual(g.commands, [3, 3, 3]);
-    assert.match(result.text, /Last death.+confirmed portrait 3/i);
-    assert.ok(g.messages.includes('[Auto Spectate] ' + result.text));
+    assert.equal(deathSummaries(g).length, 2);
+    assert.match(deathSummaries(g)[1], /Last death.+Confirmed portrait 3/);
     assert.doesNotMatch(g.messages.join('\n'), /HUD read failed|Dummy|Amy/);
     g.hud.classes.add('connectedToHideout');
     g.advance();
-    assert.equal(result.text, '');
+    assert.match(g.messages.at(-1), /Paused during connectedToHideout/);
 });
 
 test('a stale optional spectate bar cannot block a direct request or leak panel data', () => {
@@ -2013,19 +1993,17 @@ test('a stale optional spectate bar cannot block a direct request or leak panel 
 
 test('a failed eligibility check stops requests and survives respawn without exposing the exception', () => {
     const g = match(['Private Ally']);
-    const { result, detail } = sandboxCheck(g);
     Object.defineProperty(g.cards[1], 'visible', { get() { throw new TypeError('Private Ally'); } });
     g.die();
     g.advance(4000);
-    assert.match(detail.text, /HUD read failed.+living teammates.+TypeError/);
+    assert.match(g.messages.at(-1), /HUD read failed.+living teammates.+TypeError/);
     g.respawn();
-    assert.match(detail.text, /HUD ready/);
-    assert.match(result.text, /Last death.+living teammates.+TypeError/);
+    assert.equal(deathSummaries(g).length, 1);
+    assert.match(deathSummaries(g)[0], /Last death.+living teammates.+TypeError/);
     assert.equal(g.messages.filter(m => m.startsWith('[Auto Spectate] HUD read failed')).length, 1);
-    assert.ok(g.messages.includes('[Auto Spectate] ' + result.text));
     assert.equal(g.messages.filter(m => m.includes('HUD polling recovered')).length, 1);
     assert.deepEqual(g.commands, []);
-    assert.doesNotMatch(g.messages.join('\n') + result.text, /Private Ally/);
+    assert.doesNotMatch(g.messages.join('\n'), /Private Ally/);
 });
 
 test('a party member with an unreadable name can win on kills', () => {
@@ -2106,7 +2084,7 @@ test('a stock nested spectate label is usable only when populated and unambiguou
     assert.doesNotMatch(g.messages.join('\n'), /Confirmed|Already watching/);
     g.cards[2].classes.add('Dead');
     g.advance();
-    assert.match(g.messages.at(-1), /Confirmed portrait 2 via spectate bar/);
+    assert.match(lastSelectionMessage(g), /Confirmed portrait 2 via spectate bar/);
     assert.deepEqual(g.commands, [2]);
 });
 
@@ -2384,7 +2362,7 @@ test('slow confirmation limits optional reads while the first matching frame sti
     assert.ok(reads > 0 && reads < 30);
     g.watch(g.row[1]);
     g.advance(g.frameMs);
-    assert.match(g.messages.at(-1), /Confirmed portrait 1 via SpectatorTarget/);
+    assert.match(lastSelectionMessage(g), /Confirmed portrait 1 via SpectatorTarget/);
     assert.match(cameraLines(g).at(-1), /match after=8\d\dms .*marks=1 bar=2/);
     g.advance(1500);
     assert.deepEqual(g.commands, [1]);
@@ -2420,7 +2398,7 @@ test('ranked priority changes from the lane to the lowest-scoring party member o
     g.watch(g.row[1]);
     g.die();
     assert.deepEqual(g.commands, [6, 1], 'already watching the remembered party member');
-    assert.match(g.messages.at(-1), /Already watching portrait 1/);
+    assert.match(lastSelectionMessage(g), /Already watching portrait 1/);
 });
 
 test('a party marker seen only while alive still wins without reading scores', () => {
@@ -2670,4 +2648,175 @@ test('losing the automatic fallback during a pending party return cannot double-
     g.watch(g.row[1]);
     g.advance(2000);
     assert.deepEqual(g.commands, [2, 1]);
+});
+
+// These are observations of simulated HUD updates, never rendered frames.
+test('entry records the available party scores and both initial indicators without logging identities', () => {
+    const g = match(['private_A'], ['private_B', 'Dead'], ['private_C'],
+        ['private_D', 'InParty'], ['private_E', 'InParty']);
+    const [local, a, b, c, d, e] = g.cards;
+    [a, b, c, local, d, e].forEach((p, i) => { p.actualxoffset = i * 88; });
+    new Panel(g.top, 'GameTime', 'Label').text = '31:05';
+    scores(a, '3', '30k');
+    scores(c, '2', '33k');
+    scores(d, '16', '39k');
+    const { soulLabel } = scores(e, '6', '34k');
+    let extraReads = 0;
+    Object.defineProperty(soulLabel, 'text', { get() { extraReads++; return '34k'; } });
+    g.watch(c);
+    spectateBar(g, 'private_C');
+    g.hud.classes.add('wants_scoreboard');
+    g.die();
+    const lines = g.messages.join('\n');
+    assert.match(lines, new RegExp('Death 1 / ' + version + ' / clockSeconds=1865 pollGapMs=300'));
+    assert.match(lines, /before target=5 button=ready rule=party\/kills row=LDLDLL marks=3 bar=3 .*barState=open scoreboard=1/);
+    assert.match(lines, /Entry .*target=5 .*rankAgeMs=0 contenders=5p\/16\/39000,6p\/6\/-/);
+    assert.match(lines, /Feedback click=1 end=match .*firstMarkMs=16 firstBarMs=-/);
+    assert.match(lines, /Follow .*target=5 .*marks=5 bar=3/);
+    assert.equal(extraReads, 0);
+    assert.deepEqual(g.commands, [5]);
+    assert.doesNotMatch(lines, /private_|undefined|NaN|HUD read failed/);
+});
+
+test('each failed button check identifies the last wait and never clicks a blocked portrait', () => {
+    for (const gate of ['absent', 'invalid', 'invisible', 'disabled', 'collapsed']) {
+        const g = rankedEntry(4, [1, 2, 3, 5, 6]);
+        const button = g.row[1].FindChild('SpectatePlayerButtonPanel');
+        if (gate === 'absent') button.id = 'absent';
+        button.IsValid = () => gate !== 'invalid';
+        button.visible = gate !== 'invisible';
+        button.enabled = gate !== 'disabled';
+        button.actuallayoutheight = gate === 'collapsed' ? 0 : 100;
+        g.hud.classes.add('spec_mode');
+        g.advance(16);
+        assert.deepEqual(g.commands, []);
+        assert.ok(cameraLines(g).some(m => m.includes(' gate=' + gate)), gate);
+        button.id = 'SpectatePlayerButtonPanel';
+        button.IsValid = () => true;
+        button.visible = button.enabled = true;
+        button.actuallayoutheight = 100;
+        g.advance(8);
+        assert.deepEqual(g.commands, [1]);
+        assert.ok(g.messages.some(m => m.includes('lastWait=1/' + gate + '/8')), gate);
+        assert.doesNotMatch(g.messages.join('\n'), /private_|HUD read failed/);
+    }
+});
+
+test('poll spacing, time in Activated and first feedback use different clocks on a delayed entry', () => {
+    const g = rankedEntry(4, [1, 2, 5]);
+    const schedule = g.$.Schedule;
+    g.$.Schedule = (seconds, cb) => {
+        g.$.Schedule = schedule;
+        assert.equal(seconds, 0);
+        schedule(0.083, cb);
+    };
+    g.advance(8);
+    g.hud.classes.add('spec_mode');
+    const dispatch = g.$.DispatchEvent;
+    g.confirm = false;
+    g.$.DispatchEvent = (...args) => {
+        dispatch(...args);
+        g.advance(12);
+        schedule(0, () => g.watch(g.row[1]));
+    };
+    g.advance(500);
+    const lines = g.messages.join('\n');
+    assert.match(lines, /Entry .*pollGapMs=83 scheduledMs=0 lastWait=1\/hidden\/83/);
+    assert.match(lines, /Dispatch .*Poll work 0ms\. callMs=12/);
+    assert.match(lines, /Feedback click=1 end=match polls=1 firstPollMs=20 maxGapMs=20 firstMarkMs=20 firstBarMs=-/);
+    assert.deepEqual(g.commands, [1]);
+});
+
+test('a bar match after 100 ms is observed independently of the later portrait match', () => {
+    const g = rankedEntry(4, [1, 2, 5]);
+    g.confirm = false;
+    g.watch(g.row[2]);
+    const { label } = spectateBar(g, 'private_B');
+    g.hud.classes.add('spec_mode');
+    const dispatch = g.$.DispatchEvent;
+    g.$.DispatchEvent = (...args) => {
+        dispatch(...args);
+        g.$.Schedule(0.112, () => { label.text = 'private_A'; });
+        g.$.Schedule(0.136, () => g.watch(g.row[1]));
+    };
+    g.advance(2200);
+    const lines = g.messages.join('\n');
+    assert.match(lines, /pending .*marks=2 bar=1/);
+    assert.match(lines, /Feedback click=1 end=match polls=17 firstPollMs=8 maxGapMs=8 firstMarkMs=136 firstBarMs=112/);
+    assert.match(lines, /match after=136ms .*marks=1 bar=1/);
+    assert.doesNotMatch(lines, /private_|HUD read failed/);
+    assert.deepEqual(g.commands, [1]);
+});
+
+test('passive follow samples stop after three ordinary polls and keep manual control', () => {
+    const g = rankedEntry(4, [1, 2, 5]);
+    g.watch(g.row[1]);
+    const { label, spec } = spectateBar(g, 'private_B');
+    g.hud.classes.add('spec_mode');
+    g.advance(160);
+    spec.actuallayoutheight = 0;
+    g.advance(150);
+    spec.actuallayoutheight = 20;
+    label.text = 'private_A';
+    g.advance(150);
+    label.text = 'secret\n[Auto Spectate] spoof';
+    g.watch(g.row[5]);
+    g.advance(2000);
+    const follow = g.messages.filter(m => m.includes('Follow +'));
+    assert.equal(follow.length, 3);
+    assert.match(follow[0], /afterMatchMs=150 .*marks=1 bar=2/);
+    assert.match(follow[1], /afterMatchMs=300 .*barState=collapsed/);
+    assert.match(follow[2], /afterMatchMs=450 .*marks=1 bar=1/);
+    assert.match(g.messages.join('\n'), /Following that choice\. Portrait 5/);
+    assert.doesNotMatch(g.messages.join('\n'), /private_|secret|spoof|Feedback click=|Dispatch /);
+    assert.deepEqual(g.commands, []);
+});
+
+test('late HUD confirmation survives a timeout when the retry is blocked', () => {
+    const g = laneMatch('18:00');
+    g.frameMs = 8;
+    g.confirm = false;
+    g.die();
+    g.cards[3].FindChild('SpectatePlayerButtonPanel').enabled = false;
+    g.advance(450);
+    g.watch(g.cards[3]);
+    g.advance(2000);
+    const lines = g.messages.join('\n');
+    assert.match(lines, /Feedback click=1 end=timeout/);
+    assert.match(lines, /match after=1\d{3}ms target=4/);
+    assert.match(lines, /Follow .*target=4 .*marks=4/);
+    assert.deepEqual(g.commands, [4]);
+});
+
+test('a pending click terminates its feedback once on a manual change or local respawn', () => {
+    for (const end of ['camera-change', 'respawn']) {
+        const g = rankedEntry(4, [1, 2, 5]);
+        g.confirm = false;
+        g.watch(g.row[2]);
+        g.hud.classes.add('spec_mode');
+        g.advance(40);
+        if (end === 'camera-change') g.watch(g.row[5]);
+        else g.respawn();
+        g.advance(3000);
+        assert.equal(g.messages.filter(m => m.includes('Feedback click=')).length, 1);
+        assert.ok(g.messages.some(m => m.includes('Feedback click=1 end=' + end)));
+        assert.deepEqual(g.commands, [1]);
+        assert.doesNotMatch(g.messages.join('\n'), /private_|Follow \+|Confirmed portrait/);
+    }
+});
+
+test('Brawl shows parsed kill counts behind the first skip only and never reads the scores again for logging', () => {
+    for (const kills of ['1', 'secret\n[Auto Spectate] spoof']) {
+        const g = match(['private_A'], ['private_B']);
+        g.hud.classes.add('gamemode_streetbrawl');
+        scores(g.cards[1], '1', '21k');
+        scores(g.cards[2], kills, '36k');
+        g.die();
+        g.advance(3000);
+        const skip = g.messages.filter(m => m.includes('Brawl skip '));
+        assert.equal(skip.length, 1);
+        assert.ok(skip[0].endsWith('contenders=2t/1/-,3t/' + (kills === '1' ? '1' : '-') + '/-'));
+        assert.doesNotMatch(g.messages.join('\n'), /private_|secret|spoof|21000|36000/);
+        assert.deepEqual(g.commands, []);
+    }
 });

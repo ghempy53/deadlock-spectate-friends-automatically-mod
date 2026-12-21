@@ -2,17 +2,26 @@
 
 ## Resume here
 
-**v16** remembers allied party members within the current Standard match. A reconnect in the [third ranked v15 match](history.md) left a living party ally without the HUD marker. Two automatic selections then moved away from that ally. Keep the existing native button, manual choices, lane cutoff and Street Brawl rules.
+**v17** adds bounded F7 diagnostics to the single Standard download. [Windows observations](history.md) include two completed v16 Street Brawls and a Standard match with two friends. Keep v16 party memory, native activation, selection, retry limits, manual control and poll scheduling intact.
 
-Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the two VPKs to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
+Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the root VPK to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next live question** — When a party member naturally reconnects and loses the marker, does the [entry trace](testing.md#camera-behavior) show `rule=remembered/only` for that living ally? Test only when this happens naturally. Replay continuity and visible camera timing remain separate questions.
+**Next live question** — On one natural Standard flicker, which hero appeared before the settled hero, and where in the [F7 timeline](testing.md#camera-behavior) did the two indicators change? Compare the first usable button, dispatch and feedback before considering any change to timing. Record a reconnect only if it occurs naturally.
+
+## Steps to v1.0
+
+1. **Review the diagnostic build.** Keep the previous VPK outside the game folders for rollback. After the reviewed change merges, verify the main download matches the tested hash and install only `auto-spectate.vpk`.
+2. **Play one Standard match.** Follow the [camera check](testing.md#camera-behavior). Save the F7 lines before clearing the console. A clean entry is useful if no flicker occurs. Both v16 Street Brawls are complete. Leave reconnects, replays and revivals to normal play.
+3. **Decide from the evidence.** Compare the observed transition with the actual decision, first usable button, activation count and feedback. Reproduce a wrong or unnecessary switch before changing the code. If only a brief initial view remains and an earlier safe switch cannot be demonstrated, document that limitation.
+4. **Prepare the public build.** Once evidence collection is finished, reduce development logging, review tracked files and player instructions, and keep the public v1.0.0 label distinct from the internal diagnostic number. Preserve old hashes in the checker.
+5. **Verify the candidate.** Repeat the local checks below and compare the decompiled package against the last tested build. For changed executable or package content, check one normal Windows entry through respawn with the exact candidate. Stop if loading, selection or manual control regresses.
+6. **Make the release decision.** Record the verified commit, filename, size, hash, test results, limitations, changelog and rollback steps. Review remaining blockers before approving publication.
 
 ## How the HUD works
 
 The [builder](../tools/build.py) pins [client 6913, source revision 11337474](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). This identifies the build inputs. It cannot establish which client a player has.
 
-Both VPKs contain only `panorama/layout/base_hud.vxml_c` and `panorama/scripts/auto_spectate_root.vjs_c`. Only Sandbox Check adds the noninteractive `ASCheck` panel. The [same script](../src/auto_spectate.js) runs in both. Trace these controls in the pinned resources before changing behavior.
+The Standard VPK contains only `panorama/layout/base_hud.vxml_c` and `panorama/scripts/auto_spectate_root.vjs_c`. Its [script](../src/auto_spectate.js) needs no extra panels. Trace these controls in the pinned resources before changing behavior.
 
 | Surface | What to follow |
 | --- | --- |
@@ -39,9 +48,11 @@ Plan while the death camera runs. Recheck eligibility and rank on the dispatch p
 
 Keep two views separate. Selection uses the first living marker or one unique living match on the visible bar. `traceCamera()` inspects all ordered cards, including dead markers, and resolves the visible bar separately. A stale bar can disagree with a fresh marker or vice versa. Simulating either order showed that changing precedence can suppress a needed click or add a redundant one. A consistent earlier usable button or a reproducible wrong request would justify revisiting the decision.
 
-No additional callbacks run. Sample within the existing 3–5 second window, first 400 ms of entry and pending confirmation. Thin optional pending samples to at most 10 per second after 100 ms. Allow eight changed samples and eight action or outcome snapshots per death. Stop sampling on a match. Track later camera changes separately, with six details before a count-only summary. Never retain player text across polls or let a diagnostic failure affect dispatch.
+All diagnostics use existing polls. Distinguish the previous requested delay, actual poll gap, poll work, synchronous activation and first observed matches. Log only fixed states, slot numbers and parsed values already used for selection. Keep player text and exceptions out of F7. A stale optional read must never prevent a click.
 
-## Verify without replacing either download
+Allow eight changed wait or pending samples, eight camera action or outcome samples, four entry summaries and feedback on the first four clicks per death. Check wait states around 3–5 seconds or during the first 400 ms of entry. Thin optional pending reads to 100 ms intervals after 160 ms or 64 polls. Sample a matching poll even between intervals. A late confirmation can follow a timeout if the retry stayed blocked. After a match, observe the next three ordinary polls within 750 ms and print the first and any changed state. Later camera switches have six details before a count-only summary. These observations can miss short changes. They establish neither the rendered frame nor its duration.
+
+## Verify without replacing the download
 
 Use Node 20+, Python 3.11+ and [Modlock v0.1.150](https://github.com/paralin/modlock/releases/tag/v0.1.150) on PATH, in `.tools/` or at `MODLOCK`. Run from the repository root.
 
@@ -51,13 +62,13 @@ python3 tools/build.py --check
 ```
 
 - The [HUD suite](../tests/auto_spectate.test.js) models panels, class changes, a clock and a default 16 ms confirmation. It covers 243 ally availability combinations and 150 entry offsets at each of 4, 8 and 16 ms per frame. Vary click responses, stale objects, manual choices, unavailable labels and staggered controls. Keep names, IDs, exception messages and raw panel text out of diagnostics.
-- The builder checks the SHA-256 of `build/spectate/base_hud.xml` and downloads **that pinned input** if absent. It checks both temporary builds for exact paths, decompiled layout structure, panel presence and exact script bytes. `--check` also checks each root VPK against a fresh build, then validates checker hashes and README examples.
+- The builder checks the SHA-256 of `build/spectate/base_hud.xml` and downloads **that pinned input** if absent. It checks the manifest, decompiled layout structure, absence of the old test panel and exact script bytes. `--check` requires a single root VPK matching a fresh build, the current hash first in the checker and the README startup example.
 - With Windows PowerShell or PowerShell 7 installed, run `python3 tests/test_install_check.py -v` against temporary folders. This repo has no CI, so run all three checks yourself before every release.
 
 ## Prepare a behavior release
 
-1. Change the version constant in the script, update tests and keep all four required README examples current. Update changed rules here and observations in [history](history.md).
-2. Only for an intended package change, run `python3 tools/build.py`. This **replaces both root VPKs**. Add the printed hashes to the checker while retaining all old entries. Repeat the checks above.
-3. Review the exact changes, including the normal layout and both package hashes. Keep the development panel confined to Sandbox Check. Hand off only the intended variant after merge.
+1. Change the version constant in the script, update tests and keep the README startup example current. Update changed rules here and observations in [history](history.md).
+2. Only for an intended package change, run `python3 tools/build.py`. This **replaces the root auto-spectate.vpk**. Add the printed hash to the checker while retaining all old entries. Repeat the checks above.
+3. Review the exact changes, including the layout, script and package hash. Keep the package free of development UI. Verify the Standard download after merge.
 
 For a requested game update review, compare the pinned layouts, styles, IDs, timing and markers above. Resolve differences before changing the revision, layout hash or cache. A successful rebuild alone says nothing about live camera transitions.

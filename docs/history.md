@@ -2,6 +2,38 @@
 
 ## Current checkpoint
 
+**v17 diagnostic build · 20 December 2026.** The [Standard trace](testing.md#camera-behavior) records button readiness, poll gaps, the activation call, two independent HUD indicators and the first ordinary follow polls. The separate Sandbox Check package has been retired. Windows testing of this build is pending. There is no claim of a flicker fix.
+
+**Offline verification.** `auto-spectate.vpk` is 50,986 bytes, SHA-256 `1b2a5bcfd7e8c38a96ffdb2d739377d429ed2b1d1d74f15c63faebc95e797aff`. The build reproduced exactly. The two paths and decompiled layout matched Standard v16 at `e5d0141`. The packaged script matched source. All 163 HUD tests passed on each, along with ten checker tests.
+
+A separate local comparison swept 24 scenarios at 300 offsets and 4, 8 and 16 ms frame intervals. Across 21,600 pairs, both scripts produced the same targets and times for 19,800 activations and the same 4,051,868 poll timestamps. All 2,700 manual switch cases retained the choice. With the death 7 lineup and assumed party slots 5 and 6, all 900 simulated entries from 3 made one request to 5. The mock supplies the clock, button state and HUD response. This comparison cannot quantify live performance or rendered flicker.
+
+### Game 7 · Standard with two Steam friends · 20 December 2026
+
+The tester continued from the v16 installation. No F7 capture was saved for this match. Version, hash, client build, party flags, activation counts, confirmation times and manual input are unverified. Times and eligibility at the exact instant of entry are unknown. The screenshot may include other HUD mods.
+
+| Death | Player observation | What can be checked |
+| --- | --- | --- |
+| 1–5 | Visual outcomes unknown | No per-death evidence. |
+| 6 | Definite flicker | Both heroes unknown. |
+| 7 | Viscous (3) flashed before Silver (5) | At 31:05 the local portrait (4) showed seven deaths. The HUD was on Silver. Portraits 1, 3, 5 and 6 appeared alive. Silver led with 16 kills against 6 for portrait 6. Both a party comparison of 5 and 6 and a team comparison would favor 5. |
+| 8 | Flicker to Silver | First hero and availability unknown. |
+
+The screenshot supports the settled view on death 7. It cannot identify the first HUD target, the selection rule used or the source of the flash.
+
+### Completed v16 Street Brawls · 20 December 2026
+
+Both matches used Standard v16 on Windows, gameplay build 10932, revision 11359858. F7 confirmed the script version. Installed hashes were unverified. The solo match came first. These results are separate from Game 7.
+
+| Match | Player observations | F7 evidence |
+| --- | --- | --- |
+| Game 10, solo | Clean on deaths 1, 3, 4 and 5. Death 2 flickered to Dynamo. | Ties skipped the initial click on 1 and 3. The reported sole kill lead on 1 could not be checked. On 2, both indicators showed Paige before one click to Dynamo. On 4 the camera was already on sole survivor Paige. On 5 the mod waited through a wipe for Paige to return. Seven clicks including five after target deaths. |
+| Game 9, one party ally | Deaths 1, 2, 4, 8 and 9 flickered. Clean on 6 and 7. Uncertain on 3 and unknown on 5. | The party ally won all seven eligible entries. With that ally unavailable, 2 went to Ivy then Mirage, and 5 went to sole survivor Mirage. Ten clicks including three after target deaths. |
+
+All 17 activations confirmed on the first attempt and all 14 deaths ended in a stop on local respawn. For each of the six reported flashes, both HUD indicators identified another living ally before one entry click. On party death 1 the button was blocked, then ready 13 ms later. On the other four party flickers the first spectator signal and the click decision shared a poll. This motivates tracing the transition without adding a delay or a second activation.
+
+### v16 party memory baseline
+
 **v16** keeps Standard party priority for the current match after a party marker disappears. Rejoining allies still have to be alive and connected. Street Brawl continues to use current party markers. The [checker](../tools/Check-AutoSpectate.ps1) recognizes both v16 packages. Windows verification of the reconnect behavior is pending.
 
 In a local reconstruction of Game 6, the mock supplied the nine initial roster states and watched targets, compatible scores, and a 30-second disconnect followed by a missing marker. V15 reproduced the nine logged initial choices. V16 kept the same first five, then chose 1 on all four remaining entries, requiring no click on 6 or 8. Separate mock tests removed the markers across 1,024 combinations of party membership and living status. The sole party survivor won without a score read. These simulations exercise target selection and cannot establish the rendered camera.
