@@ -6,6 +6,8 @@
     $ErrorActionPreference = 'Stop'
     # The first entry is the current Standard download. Keep old hashes for upgrades.
     $known = [ordered]@{
+        '80286efbaffbe16e2234199e0fc6a30f4f636fe01d954d09aaca9e5f65336c72' = 'Standard v18'
+        '8ef7d6219b9ab9cede852cb16b4a7f2925edbb46120d3f55dd7950c1870f796a' = 'Standard v18 (earlier local build)'
         '1b2a5bcfd7e8c38a96ffdb2d739377d429ed2b1d1d74f15c63faebc95e797aff' = 'Standard v17'
         '52857f7a6d7cc2c0ee8fbd37e2cdbf973bb6f6af7189cc583f9e6c6a9a09ece4' = 'Sandbox Check v16'
         'df554e6f6cedd6a956f356e9d0ea51f4b676cb6b75a27be20e0b9a2f56b907d0' = 'Standard v16'

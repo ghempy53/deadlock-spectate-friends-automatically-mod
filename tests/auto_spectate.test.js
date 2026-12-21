@@ -608,8 +608,8 @@ test('Street Brawl never reads souls, including for an empty slot or a tie below
     assert.deepEqual(g.commands, [4]);
     g.cards[3].classes.add('Dead');
     g.advance(3000);
-    assert.deepEqual(g.commands, [4]);
-    assert.match(g.messages.at(-1), /Top kills tied/);
+    assert.deepEqual(g.commands, [4, 2]); // Dead leader still marked, both remaining allies tied.
+    assert.match(g.messages.join('\n'), /rule=team\/tie/);
     assert.equal(reads, 0);
     assert.doesNotMatch(g.messages.join('\n'), /souls/i);
 });
@@ -945,94 +945,229 @@ function deathTimer(card, seconds) {
     return label;
 }
 
-test('short respawn keeps the watched ally through 3 to 0 even when another player takes the lead', () => {
-    const g = match(['Zoe'], ['Amy']);
-    scores(g.cards[1], '6', '20k');
-    const rival = scores(g.cards[2], '5', '25k');
-    g.die();
-    rival.killLabel.text = '7';
-    const timer = deathTimer(g.cards[1], '3');
-    for (const seconds of ['3', '2', '1', '0']) {
-        timer.text = seconds;
-        g.advance(750);
-        assert.deepEqual(g.commands, [2]);
-    }
-    g.cards[1].classes.delete('Dead');
-    g.advance(5000);
-    assert.deepEqual(g.commands, [2]);
-    assert.equal(g.messages.filter(line => line.includes('Keeping watched teammate')).length, 1);
-    assert.match(g.messages.at(-1), /Watched teammate respawned/);
-    g.cards[1].classes.add('Dead');
-    timer.text = '24';
-    g.advance(300);
-    assert.deepEqual(g.commands, [2, 3]);
-});
-
-test('short respawn survives a missing final tick and a team wipe without taking a new target', () => {
-    const g = match(['Zoe'], ['Amy', 'InParty', 'Dead']);
-    g.die();
-    const timer = deathTimer(g.cards[1], ' 2 ');
-    g.watch(null);
-    g.advance(600);
-    g.cards[2].classes.delete('Dead');
-    timer.text = '';
-    g.advance(300);
-    g.cards[1].classes.delete('Dead');
-    g.watch(g.cards[1]);
-    g.advance(1000);
-    assert.deepEqual(g.commands, [2]);
-    assert.doesNotMatch(g.messages.join('\n'), /Previous target died|Waiting for a living teammate/);
-});
-
-test('short respawn uses only the watched timer and rejects longer, missing or invalid values', () => {
-    for (const text of ['4', '13', '', '{d:respawn_time}', '3x', null]) {
+test('a watched death immediately moves to a living ally regardless of the countdown', () => {
+    for (const text of ['0', '1', ' 2 ', '3', '4', '13', '', '{d:respawn_time}', '3x', null]) {
         const g = match(['Zoe', 'InParty'], ['Amy']);
         g.die();
-        deathTimer(g.cards[0], '2');
         if (text === null) g.cards[1].classes.add('Dead');
         else deathTimer(g.cards[1], text);
-        g.advance(300);
+        g.advance(150);
         assert.deepEqual(g.commands, [2, 3], String(text));
     }
 });
 
-test('short respawn ends on disconnect, a longer timer, or a stuck countdown', () => {
-    for (const change of ['disconnect', 'permanent', 'longer', 'stuck']) {
-        const g = match(['Zoe', 'InParty'], ['Amy']);
-        g.die();
-        const timer = deathTimer(g.cards[1], '3');
-        g.advance(300);
-        assert.deepEqual(g.commands, [2]);
-        if (change === 'disconnect') g.cards[1].classes.add('Disconnected');
-        if (change === 'permanent') g.cards[1].classes.add('PermaDeath');
-        if (change === 'longer') timer.text = '12';
-        g.advance(change === 'stuck' ? 5000 : 300);
-        assert.deepEqual(g.commands, [2, 3], change);
-    }
-});
-
-test('short respawn respects a manual target, a new manual switch and local respawn', () => {
-    for (const action of ['switch', 'respawn']) {
+test('a manual target dying with a short timer yields to a living ally unless the local player respawns', () => {
+    for (const respawn of [false, true]) {
         const g = match(['Zoe', 'InParty'], ['Amy'], ['Ben']);
         g.die();
         g.watch(g.cards[2]);
         g.advance();
         deathTimer(g.cards[2], '0');
-        g.advance(300);
-        if (action === 'switch') g.watch(g.cards[3]);
-        else g.respawn();
-        g.advance(5000);
-        assert.deepEqual(g.commands, [2], action);
+        if (respawn) g.respawn();
+        g.advance();
+        assert.deepEqual(g.commands, respawn ? [2] : [2, 2]);
     }
 });
 
-test('short respawn never holds an unconfirmed request', () => {
+test('an unconfirmed target dying with two seconds left loses its retry', () => {
     const g = match(['Zoe', 'InParty'], ['Amy']);
     g.confirm = false;
     g.die();
+    g.confirm = true;
     deathTimer(g.cards[1], '2');
-    g.advance(300);
+    g.advance(3000);
     assert.deepEqual(g.commands, [2, 3]);
+});
+
+test('a permanent death is enough to exclude an ally before the Dead flag arrives', () => {
+    const g = match(['Zoe', 'InParty', 'PermaDeath'], ['Amy'], ['Ben']);
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+    g.cards[2].classes.add('PermaDeath');
+    g.advance();
+    assert.deepEqual(g.commands, [3, 4]);
+});
+
+test('a target dying during the button check cannot receive a stale activation', () => {
+    const g = match(['Zoe', 'InParty'], ['Amy']);
+    const button = g.cards[1].FindChild('SpectatePlayerButtonPanel');
+    Object.defineProperty(button, 'enabled', { get() {
+        g.cards[1].classes.add('Dead');
+        return true;
+    } });
+    g.die();
+    assert.deepEqual(g.commands, [3]);
+});
+
+function wipedTeam(time = '18:00') {
+    const g = rankedPartyMatch();
+    g.clock.text = time;
+    for (const card of g.cards.slice(1)) card.classes.add('Dead');
+    return g;
+}
+
+test('a full wipe permits one local request, even if ignored across a replay and a short roster gap', () => {
+    for (const signal of ['marker', 'bar']) {
+        const g = wipedTeam();
+        g.confirm = false;
+        if (signal === 'marker') g.watch(g.row[4]);
+        else spectateBar(g, 'Fourth');
+        g.die();
+        assert.deepEqual(g.commands, [5]);
+        assert.equal(g.activations[0][1], g.cards[0].FindChild('SpectatePlayerButtonPanel'));
+        g.cards[0].classes.delete('LocalPlayer');
+        g.advance(200);
+        g.cards[0].classes.add('LocalPlayer');
+        g.hud.classes.add('deathReplayActive');
+        g.advance(2000);
+        g.hud.classes.delete('deathReplayActive');
+        g.advance(5000);
+        assert.deepEqual(g.commands, [5]);
+        g.confirm = true;
+        g.row[3].classes.delete('Dead');
+        g.advance(300);
+        assert.deepEqual(g.commands, [5, 3]);
+        deathTimer(g.row[3], '2');
+        g.advance(3000);
+        assert.deepEqual(g.commands, [5, 3, 5], 'a second wipe has its own local request');
+    }
+});
+
+test('self selection requires a full visible dead team and a known camera away from self', () => {
+    for (const state of ['self', 'self bar', 'self marker', 'unknown', 'partial', 'hidden',
+        'disconnected', 'living', 'no mode', 'wrong team size']) {
+        const g = wipedTeam();
+        g.watch(g.row[4]);
+        if (state === 'self') g.watch(g.cards[0]);
+        if (state === 'self bar') spectateBar(g, 'Me');
+        if (state === 'self marker') {
+            g.watch(g.cards[0]);
+            spectateBar(g, 'Fourth');
+        }
+        if (state === 'unknown') g.watch(null);
+        if (state === 'partial') g.cards[0].GetParent().children.pop();
+        if (state === 'hidden') g.row[6].visible = false;
+        if (state === 'disconnected') {
+            g.row[6].classes.delete('Dead');
+            g.row[6].classes.add('Disconnected');
+        }
+        if (state === 'living') {
+            g.row[6].classes.delete('Dead');
+            g.row[6].FindChild('SpectatePlayerButtonPanel').enabled = false;
+        }
+        if (state === 'wrong team size') g.hud.classes.add('gStreetBrawl');
+        if (state === 'no mode') {
+            g.cards[0].classes.add('Dead');
+            Object.assign(g.cards[0].FindChild('SpectatePlayerButtonPanel'), { visible: true, actuallayoutheight: 125 });
+        } else g.die();
+        g.advance(5000);
+        assert.deepEqual(g.commands, [], state);
+    }
+});
+
+test('a blocked local button is used only if the wipe still holds when it opens', () => {
+    for (const next of ['still wiped', 'ally', 'self']) {
+        const g = wipedTeam();
+        const button = g.cards[0].FindChild('SpectatePlayerButtonPanel');
+        button.enabled = false;
+        g.watch(g.row[1]);
+        g.die();
+        assert.deepEqual(g.commands, []);
+        if (next === 'ally') g.row[4].classes.delete('Dead');
+        if (next === 'self') g.respawn();
+        button.enabled = true;
+        g.advance(3000);
+        assert.deepEqual(g.commands, next === 'ally' ? [4] : next === 'self' ? [] : [5], next);
+    }
+});
+
+test('first return survives a delayed button and later lane or party priority until that ally is unavailable', () => {
+    for (const time of ['6:00', '18:00']) {
+        const g = wipedTeam(time);
+        g.watch(g.cards[0]);
+        g.die();
+        const button = g.row[4].FindChild('SpectatePlayerButtonPanel');
+        button.enabled = false;
+        g.row[4].classes.delete('Dead');
+        g.advance(300);
+        g.row[1].classes.delete('Dead');
+        g.row[6].classes.delete('Dead');
+        g.advance(600);
+        assert.deepEqual(g.commands, []);
+        button.enabled = true;
+        g.advance(3000);
+        assert.deepEqual(g.commands, [4], time);
+        g.row[4].classes.add('Disconnected');
+        g.advance();
+        assert.deepEqual(g.commands, [4, time === '6:00' ? 6 : 1]);
+    }
+});
+
+test('a first return keeps the same bounded retry when the party respawns and the first click is ignored', () => {
+    const g = wipedTeam();
+    g.die();
+    g.confirm = false;
+    g.row[4].classes.delete('Dead');
+    g.advance(300);
+    assert.deepEqual(g.commands, [4]);
+    g.row[1].classes.delete('Dead');
+    g.advance(500);
+    assert.deepEqual(g.commands, [4]);
+    g.advance(5000);
+    assert.deepEqual(g.commands, [4, 4]);
+    g.watch(g.row[4]);
+    g.advance(2000);
+    assert.deepEqual(g.commands, [4, 4]);
+});
+
+test('first return respects a manual change through replay and resets on local respawn', () => {
+    const g = wipedTeam();
+    g.die();
+    g.row[4].classes.delete('Dead');
+    g.watch(g.row[4]);
+    g.advance(300);
+    g.row[1].classes.delete('Dead');
+    g.advance(600);
+    assert.deepEqual(g.commands, [], 'already following the first return');
+    g.row[3].classes.delete('Dead');
+    g.watch(g.row[3]);
+    g.advance(300);
+    g.hud.classes.add('deathReplayActive');
+    g.row[4].classes.add('Dead');
+    g.advance(1000);
+    g.hud.classes.delete('deathReplayActive');
+    g.advance(2000);
+    assert.deepEqual(g.commands, []);
+    g.respawn();
+    g.die();
+    assert.deepEqual(g.commands, [1]);
+});
+
+test('simultaneous returns keep a living camera or use the leftmost populated portrait, including a Brawl tie', () => {
+    for (const brawl of [false, true]) for (const initial of ['self', 'watching', 'empty']) {
+        const g = brawl ? match(['A', 'Dead'], ['B', 'Dead'], ['C', 'Dead']) : wipedTeam();
+        if (brawl) {
+            g.hud.classes.add('gStreetBrawl');
+            for (const card of g.cards.slice(1)) scores(card, '3', '12k');
+        }
+        g.watch(brawl ? g.cards[2] : g.cards[0]);
+        g.die();
+        const expected = brawl ? [1] : [];
+        assert.deepEqual(g.commands, expected);
+        // In Standard the leftmost return scores lower and comes later in the panel tree.
+        const [first, second] = brawl ? [g.cards[1], g.cards[2]] : [g.row[6], g.row[4]];
+        if (!brawl) [first.actualxoffset, second.actualxoffset] = [second.actualxoffset, first.actualxoffset];
+        first.classes.delete('Dead');
+        second.classes.delete('Dead');
+        if (initial === 'empty') {
+            first.FindChildrenWithClassTraverse('PlayerName')[0].text = '{s:player_name}';
+            first.FindChildTraverse('SoulsValue').text = '{s:gold}';
+            expected.push(brawl ? 3 : 6);
+        } else if (initial === 'watching') g.watch(second);
+        else expected.push(brawl ? 2 : 4);
+        g.advance(2000);
+        assert.deepEqual(g.commands, expected, initial);
+    }
 });
 
 test('respawning stops selection and a second death starts a fresh selection', () => {
@@ -1308,6 +1443,9 @@ test('all 243 combinations of living, dead and disconnected allies follow the sa
             g.cards[slot - 1].classes.add('Dead');
             g.advance();
         }
+        // When the last watched teammate dies, only an entirely dead team
+        // permits the local request. Disconnected allies leave the state uncertain.
+        if (expected.length && team.every(player => !player.includes('Disconnected'))) expected.push(1);
         assert.deepEqual(g.commands, expected, JSON.stringify(team));
     }
 });
@@ -1872,6 +2010,10 @@ test('a quick manual switch back to the initial player survives the retry deadli
     g.cards[3].classes.add('Dead');
     g.advance();
     assert.deepEqual(g.commands, [3, 3]);
+    // The mock forces the camera back to that dead player after every
+    // activation. One later recovery is allowed, with no repeat loop.
+    g.advance(4000);
+    assert.deepEqual(g.commands, [3, 3, 3]);
 });
 
 test('a delayed portrait layout rechecks party eligibility on its first usable frame', () => {
@@ -2080,9 +2222,12 @@ test('a stock nested spectate label is usable only when populated and unambiguou
     g.confirm = false;
     g.die();
     label.text = 'Amy';
-    g.advance(200); // Observe both names before the retry becomes due.
+    g.advance(60); // Leave time to resolve both names before the retry becomes due.
     assert.doesNotMatch(g.messages.join('\n'), /Confirmed|Already watching/);
     g.cards[2].classes.add('Dead');
+    g.advance(30);
+    assert.doesNotMatch(g.messages.join('\n'), /Confirmed|Already watching/);
+    g.cards[2].FindChildrenWithClassTraverse('PlayerName')[0].text = 'Other';
     g.advance();
     assert.match(lastSelectionMessage(g), /Confirmed portrait 2 via spectate bar/);
     assert.deepEqual(g.commands, [2]);
@@ -2818,5 +2963,284 @@ test('Brawl shows parsed kill counts behind the first skip only and never reads 
         assert.ok(skip[0].endsWith('contenders=2t/1/-,3t/' + (kills === '1' ? '1' : '-') + '/-'));
         assert.doesNotMatch(g.messages.join('\n'), /private_|secret|spoof|21000|36000/);
         assert.deepEqual(g.commands, []);
+    }
+});
+
+test('wipe requests require visible ancestors and a final all-dead check at the local button', () => {
+    for (const state of ['row', 'bar', 'ally', 'local']) {
+        const g = wipedTeam();
+        g.watch(g.row[2]);
+        if (state === 'row') g.cards[0].GetParent().visible = false;
+        if (state === 'bar') g.top.visible = false;
+        if (state === 'ally' || state === 'local') {
+            const button = g.cards[0].FindChild('SpectatePlayerButtonPanel');
+            Object.defineProperty(button, 'enabled', { get() {
+                g.row[state === 'local' ? 5 : 4].classes.delete('Dead');
+                return true;
+            } });
+        }
+        g.die();
+        assert.deepEqual(g.commands, state === 'ally' ? [4] : [], state);
+    }
+});
+
+test('unconfirmed returns cannot rearm an ignored local request when death flags bounce', () => {
+    const g = wipedTeam();
+    g.confirm = false;
+    g.watch(g.row[3]);
+    g.die();
+    g.row[1].FindChild('SpectatePlayerButtonPanel').enabled = false;
+    for (let i = 0; i < 5; i++) {
+        g.row[1].classes.delete('Dead');
+        g.advance(180);
+        g.row[1].classes.add('Dead');
+        g.advance(180);
+    }
+    assert.deepEqual(g.commands, [5]);
+});
+
+test('a living camera choice during a pending first return prevents a click or retry', () => {
+    for (const blocked of [false, true]) {
+        const g = wipedTeam();
+        g.watch(g.cards[0]);
+        g.die();
+        g.confirm = false;
+        const button = g.row[1].FindChild('SpectatePlayerButtonPanel');
+        button.enabled = !blocked;
+        g.row[1].classes.delete('Dead');
+        g.advance(350);
+        g.row[2].classes.delete('Dead');
+        g.watch(g.row[2]);
+        g.advance(300);
+        button.enabled = true;
+        g.advance(3000);
+        assert.deepEqual(g.commands, blocked ? [] : [1]);
+        assert.match(g.messages.join('\n'), /Following that choice\. Portrait 2/);
+    }
+});
+
+test('a dead namesake on the bar cannot confirm the first living return', () => {
+    const g = wipedTeam();
+    g.row[1].FindChildrenWithClassTraverse('PlayerName')[0].text = 'private_ally';
+    g.row[4].FindChildrenWithClassTraverse('PlayerName')[0].text = 'private_ally';
+    spectateBar(g, 'private_ally');
+    g.watch(g.cards[0]);
+    g.die();
+    g.row[4].classes.delete('Dead');
+    g.advance(1200);
+    assert.deepEqual(g.commands, [4]);
+    assert.match(g.messages.join('\n'), /rule=first-return .*bar=ambiguous/);
+    assert.doesNotMatch(g.messages.join('\n'), /private_ally/);
+});
+
+test('wipe observations separate the local attempt from HUD feedback and never log private text', () => {
+    for (const outcome of ['ignored', 'throw', 'observed']) {
+        const g = wipedTeam();
+        g.confirm = outcome === 'observed';
+        const action = g.$.DispatchEvent;
+        if (outcome === 'throw') g.$.DispatchEvent = (...args) => {
+            action(...args);
+            throw new TypeError('private failure');
+        };
+        g.watch(g.row[4]);
+        spectateBar(g, 'private name');
+        g.die();
+        g.advance(3000);
+        assert.deepEqual(g.commands, [5]);
+        const lines = g.messages.join('\n');
+        assert.match(lines, /Team wipe at .*Waiting for first return/);
+        assert.match(lines, /Activating portrait 5 \(wipe, self only\).*marks=4/);
+        assert.match(lines, outcome === 'observed' ? /Wipe feedback .*local=5 .*marks=5/ :
+            /Wipe feedback .*local=5 .*marks=4/);
+        assert.doesNotMatch(lines, /private|Confirmed portrait|HUD read failed/);
+    }
+});
+
+test('a dead namesake cannot confirm any normal selection via the bar alone', () => {
+    const g = match(['private_dup', 'Dead'], ['private_dup', 'InParty'], ['Other']);
+    spectateBar(g, 'private_dup');
+    g.die();
+    g.advance(3000);
+    assert.deepEqual(g.commands, [3]);
+    assert.match(g.messages.join('\n'), /bar=ambiguous/);
+    assert.doesNotMatch(g.messages.join('\n'), /private_dup/);
+});
+
+test('a Brawl tie only intervenes when the HUD still shows a dead player', () => {
+    for (const state of ['dead bar', 'dead marker', 'unknown', 'living', 'conflicting']) {
+        const g = match(['private_a', 'Dead'], ['private_b'], ['private_c']);
+        g.hud.classes.add('gStreetBrawl');
+        if (state === 'dead marker' || state === 'conflicting') g.watch(g.cards[1]);
+        if (state === 'dead bar') spectateBar(g, 'private_a');
+        if (state === 'living') g.watch(g.cards[3]);
+        if (state === 'conflicting') spectateBar(g, 'private_c');
+        g.die();
+        g.advance(3000);
+        assert.deepEqual(g.commands, state.startsWith('dead') ? [3] : [], state);
+        assert.doesNotMatch(g.messages.join('\n'), /private_/);
+    }
+});
+
+test('a confirmed living choice can recover once from a dead camera without cycling or overriding a switch', () => {
+    for (const state of ['marker', 'bar', 'absent', 'ignored', 'switch']) {
+        const g = match(['private_a', 'InParty'], ['private_b'], ['private_c', 'Dead']);
+        g.die();
+        g.watch(g.cards[2]); // A manual choice, even though the party ally is still available.
+        g.advance();
+        g.watch(state === 'absent' || state === 'bar' ? null : g.cards[3]);
+        if (state === 'bar') spectateBar(g, 'private_c');
+        g.confirm = state !== 'ignored';
+        if (state === 'switch') g.cards[2].FindChild('SpectatePlayerButtonPanel').enabled = false;
+        g.advance(300);
+        if (state === 'switch') {
+            g.watch(g.cards[1]);
+            g.cards[2].FindChild('SpectatePlayerButtonPanel').enabled = true;
+        }
+        g.advance(3000);
+        if (state === 'marker') g.watch(g.cards[3]);
+        g.advance(3000);
+        assert.deepEqual(g.commands, state === 'absent' || state === 'switch' ? [2] : [2, 3], state);
+        assert.doesNotMatch(g.messages.join('\n'), /private_|HUD read failed/);
+    }
+});
+
+test('a blocked recovery expires when the dead view disappears', () => {
+    const g = match(['A'], ['B'], ['C', 'Dead']);
+    g.die();
+    g.advance(1200);
+    const button = g.cards[1].FindChild('SpectatePlayerButtonPanel');
+    button.enabled = false;
+    g.watch(g.cards[3]);
+    g.advance(350);
+    g.watch(null);
+    g.advance(1200);
+    button.enabled = true;
+    g.advance(3200);
+    assert.deepEqual(g.commands, [2]);
+});
+
+test('alternating camera signals cannot renew the recovery budget across living choices', () => {
+    const g = match(['A'], ['B'], ['C', 'Dead']);
+    g.die();
+    g.advance(1200);
+    for (let i = 0; i < 4; i++) {
+        for (const slot of [2, 3, 1, 3]) {
+            g.watch(g.cards[slot]);
+            g.advance(180);
+        }
+    }
+    g.advance(3000);
+    assert.deepEqual(g.commands, [2, 3]);
+});
+
+test('a dead Brawl camera with tied allies uses the first available living leader', () => {
+    const g = match(['A'], ['B'], ['C', 'Dead']);
+    g.top.classes.add('gStreetBrawl');
+    g.cards[1].FindChild('SpectatePlayerButtonPanel').enabled = false;
+    g.watch(g.cards[3]);
+    g.die();
+    g.advance(3000);
+    assert.deepEqual(g.commands, [3]);
+});
+
+test('a party death during an unconfirmed return releases a late dead camera immediately', () => {
+    for (const remembered of [false, true]) for (const flag of ['Dead', 'PermaDeath']) {
+        for (const view of ['late marker', 'late bar', 'ignored', 'manual', 'blocked', 'respawn']) {
+            const g = rankedPartyMatch();
+            g.clock.text = '16:00';
+            const member = g.row[1], fallback = g.row[2];
+            member.FindChildrenWithClassTraverse('PlayerName')[0].text = 'private_ally';
+            g.advance(600);
+            if (remembered) member.classes.delete('InParty');
+            member.classes.add('Dead');
+            g.die();
+            const button = fallback.FindChild('SpectatePlayerButtonPanel');
+            const bar = spectateBar(g, '');
+            const send = g.$.DispatchEvent;
+            let deadClicks = 0;
+            g.$.DispatchEvent = (e, b, m) => {
+                const p = b.GetParent();
+                if (p.BHasClass('Dead') || p.BHasClass('PermaDeath')) deadClicks++;
+                g.confirm = p !== member;
+                send(e, b, m);
+                if (p !== member) return;
+                g.$.Schedule(0.064, () => {
+                    member.classes.add(flag);
+                    if (view === 'manual') g.watch(g.row[4]);
+                    if (view === 'blocked') button.enabled = false;
+                });
+                g.$.Schedule(0.096, () => {
+                    if (view === 'late bar') {
+                        g.watch(null);
+                        bar.label.text = 'private_ally';
+                    } else if (view !== 'ignored' && view !== 'manual') g.watch(member);
+                });
+            };
+            member.classes.delete('Dead');
+            if (view === 'respawn') g.$.Schedule(0.220, () => g.cards[0].classes.delete('Dead'));
+            g.advance(500);
+            const active = view === 'late marker' || view === 'late bar';
+            assert.deepEqual(g.commands, active ? [2, 1, 2] : [2, 1], view);
+            button.enabled = true;
+            g.advance(5000);
+            assert.deepEqual(g.commands, active || view === 'blocked' ? [2, 1, 2] : [2, 1], view);
+            assert.equal(deadClicks, 0);
+            if (view !== 'respawn') assert.ok(g.row[view === 'manual' ? 4 : 2].BHasClass('SpectatorTarget'));
+            assert.match(g.messages.join('\n'), /Party target died before confirmation/);
+            assert.doesNotMatch(g.messages.join('\n'), /Waiting for a populated teammate portrait|HUD read failed|private_ally/);
+        }
+    }
+});
+
+test('bouncing deaths cannot renew a party return budget or block a subsequent living selection', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '16:00';
+    const member = g.row[1];
+    member.classes.add('Dead');
+    g.die();
+    g.confirm = false;
+    for (let i = 0; i < 8; i++) {
+        member.classes.delete('Dead');
+        g.advance(300);
+        member.classes.add('Dead');
+        g.advance(300);
+    }
+    assert.deepEqual(g.commands, [2, 1, 1]);
+    g.confirm = true;
+    g.row[3].classes.add('InParty');
+    g.advance(2000);
+    assert.deepEqual(g.commands, [2, 1, 1, 3]);
+});
+
+test('each dispatched party return can recover from its own late death marker exactly once', () => {
+    for (const remembered of [false, true]) for (const flag of ['Dead', 'PermaDeath']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '16:00';
+        const member = g.row[1];
+        if (remembered) member.classes.delete('InParty');
+        member.classes.add(flag);
+        g.die();
+        const send = g.$.DispatchEvent;
+        g.$.DispatchEvent = (e, b, m) => {
+            g.confirm = b.GetParent() !== member;
+            send(e, b, m);
+            if (g.confirm) return;
+            g.$.Schedule(0.064, () => member.classes.add(flag));
+            g.$.Schedule(0.096, () => g.watch(member));
+        };
+        for (let i = 0; i < 2; i++) {
+            member.classes.delete(flag);
+            g.advance(1500);
+        }
+        assert.deepEqual(g.commands, [2, 1, 2, 1, 2]);
+        assert.ok(g.row[2].BHasClass('SpectatorTarget'));
+        member.classes.delete(flag);
+        g.advance(4000);
+        assert.deepEqual(g.commands, [2, 1, 2, 1, 2]);
+        g.$.DispatchEvent = send; // Stop simulating another death on every future request.
+        g.confirm = true;
+        g.row[2].classes.add('Dead');
+        g.advance();
+        assert.deepEqual(g.commands, [2, 1, 2, 1, 2, 1], 'the old retry limit expires with its fallback');
     }
 });

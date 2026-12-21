@@ -9,7 +9,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const version = 'v17';
+    const version = 'v18';
     const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
@@ -285,12 +285,24 @@
         return !blockedBy(button) && exposed(button, mode);
     }
 
-    function choose(living, watched, partner, mode, now) {
+    function choose(cards, living, watched, partner, view, now) {
+        const mode = view.mode;
         stage = 'teammate portraits';
         session.trace.rankedAt = now;
         session.trace.group = null;
+        const pending = session.request;
+        // The first arrival owns this choice while the button loads and
+        // through any retry. A later party or lane return cannot replace it.
+        if (session.wipe || (pending && pending.firstReturn)) {
+            const brawl = hudClass(streetBrawl);
+            const eligible = card => living.includes(card) && portrait(card, brawl);
+            // The HUD cannot order two respawns seen on the same poll.
+            const first = pending ? pending.target :
+                eligible(watched) ? watched : living.find(eligible);
+            if (!first || (pending && !eligible(first))) return null;
+            return { card: first, firstReturn: true };
+        }
         if (partner) {
-            const pending = session.request;
             const present = living.includes(partner);
             const populated = present && portrait(partner);
             if (populated && (partner === watched || available(partner, mode))) {
@@ -320,7 +332,7 @@
         }
         const brawl = hudClass(streetBrawl);
         const players = living.map(card => portrait(card, brawl)).filter(Boolean);
-        const party = players.filter(p => p.party);
+        const party = players.filter(p => p.party && !returnBlocked(p.card));
         // A retry can outlive the returning player's name, marker or connection.
         // Keep its budget while the original fallback is still available.
         if (!party.length && session.request && living.includes(session.request.partyFallback)) return null;
@@ -343,13 +355,16 @@
             leaders = leaders.filter(p => p[key] === highest);
             if (leaders.length === 1) reason = key;
         }
-        if (brawl && leaders.length > 1) {
+        // Leave ordinary Brawl ties to Deadlock. If it is still showing a
+        // dead player, prefer the first usable living leader instead.
+        if (brawl && leaders.length > 1 && (watched || !showsDead(cards, view))) {
             return { skip: leaders.some(p => p.kills === null) ?
                 'Street Brawl. Kill counts unavailable. No automatic selection.' :
                 'Street Brawl. Top kills tied. No automatic selection.' };
         }
         // Keep a tied leader on screen. Filtering preserves left-to-right order.
-        const best = leaders.find(p => p.card === watched) || leaders[0];
+        const best = leaders.find(p => p.card === watched) ||
+            (brawl && leaders.length > 1 && leaders.find(p => available(p.card, mode))) || leaders[0];
         if (!best) return null;
         if (!session.request || session.request.target !== best.card) {
             const remembered = party.filter(p => p.remembered).length;
@@ -363,7 +378,8 @@
                     '. Souls ' + (best.souls === null ? 'unavailable' : best.souls) + '.');
             } else if (leaders.length > 1) {
                 log('Scores tied or unavailable. ' +
-                    (best.card === watched ? 'Keeping current target.' : 'Using leftmost tied portrait.'));
+                    (best.card === watched ? 'Keeping current target.' :
+                        brawl ? 'Leaving dead player.' : 'Using leftmost tied portrait.'));
             }
         }
         best.reason = reason || (group.length === 1 ? 'only' : 'tie');
@@ -390,19 +406,30 @@
         return nameOf(childWithClass(target, 'playerName'));
     }
 
-    function watchedCard(living, view) {
+    function watchedCard(cards, living, view) {
         view.marked = living.find(card => card.BHasClass('SpectatorTarget'));
         if (view.marked) return view.marked;
         try {
             view.name = barName(view);
             if (!view.name) return null;
-            view.matches = living.filter(card => nameOf(nameLabel(card)) === view.name);
-            return view.matches.length === 1 ? view.matches[0] : null;
+            // A bar still naming a dead namesake cannot confirm a living ally.
+            view.matches = cards.filter(card => nameOf(nameLabel(card)) === view.name);
+            return view.matches.length === 1 && living.includes(view.matches[0]) ? view.matches[0] : null;
         } catch (error) {
             view.unreadable = true;
             optionalFailure('spectate bar', error);
             return null;
         }
+    }
+
+    // Call only when neither indicator identified a living teammate. A lost
+    // marker alone is never a reason to take over the camera.
+    function showsDead(cards, view) {
+        if (!view.mode) return false;
+        try {
+            return (view.matches && view.matches.length === 1 && dead(view.matches[0])) ||
+                cards.some(card => dead(card) && card.BHasClass('SpectatorTarget'));
+        } catch (_) { return false; }
     }
 
     // Read the bar independently of the marker, including dead portraits.
@@ -414,15 +441,14 @@
             for (let i = 0; i < cards.length; i++) {
                 const card = cards[i];
                 const live = living.includes(card);
-                row += live ? 'L' : card.BHasClass('Dead') ? 'D' : 'X';
+                row += live ? 'L' : dead(card) ? 'D' : 'X';
                 if ((!live || view.marked) && card.BHasClass('SpectatorTarget')) marks.push(i + 1);
             }
             let label = view.unreadable ? '?' : '-';
             try {
-                const name = view.marked ? barName(view) : view.name;
+                const name = view.marked || !living.length ? barName(view) : view.name;
                 if (name && !view.unreadable) {
-                    const matches = cards.filter(card => view.matches && living.includes(card) ?
-                        view.matches.includes(card) : nameOf(nameLabel(card)) === name);
+                    const matches = view.matches || cards.filter(card => nameOf(nameLabel(card)) === name);
                     label = matches.length === 1 ? cards.indexOf(matches[0]) + 1 :
                         matches.length ? 'ambiguous' : 'unknown';
                 }
@@ -541,16 +567,19 @@
         session.trace.group = null;
         session.trace.waitAt = undefined;
         if (!card) session.trace.tail = null;
+        // A flickering death flag or a blocked return is not a second wipe.
+        if (card && verified) session.selfRequested = false;
+        if (card && (!automatic || (session.request && session.request.partyFallback &&
+            card !== session.request.partyFallback))) session.interrupted = null;
         session.following = card;
         session.verified = verified;
         session.automatic = automatic;
         session.request = null;
-        session.respawnDeadline = 0;
         if (!card) session.result = '';
     }
 
     // A HUD change alone cannot identify who moved the camera.
-    function cameraChange(cards, card, now, duringRevival = false) {
+    function cameraChange(cards, card, now) {
         finishFeedback('camera-change');
         if (++session.changes > 6) {
             if (session.changes === 7) {
@@ -563,46 +592,99 @@
         try {
             slot = cards.slice().sort((a, b) => a.actualxoffset - b.actualxoffset).indexOf(card) + 1;
         } catch (_) { /* The position is optional. */ }
-        status((duringRevival ? 'Camera changed during short respawn.' : 'Camera changed to another living teammate.') +
+        status('Camera changed to another living teammate.' +
             ' Following that choice. Portrait ' + slot + ' at +' + (now - session.startedAt) + 'ms.');
         session.result = lastStatus;
         follow(card);
     }
 
-    function shortRespawn(card, now) {
-        if (!card.BHasClass('Dead') || card.BHasClass('Disconnected') ||
-            card.BHasClass('PermaDeath') || card.visible === false) return false;
-        let seconds = null;
+    function dead(card) {
+        return card.BHasClass('Dead') || card.BHasClass('PermaDeath');
+    }
+
+    function livingAlly(card) {
+        return card.IsValid() && !card.BHasClass('LocalPlayer') && !dead(card) &&
+            !card.BHasClass('Disconnected') && card.visible !== false;
+    }
+
+    // An unavailable team is not proof of a wipe. Never promote a missing
+    // portrait, hidden row or disconnect to evidence of a death.
+    function wiped(cards, local) {
+        const brawl = hudClass(streetBrawl);
+        if ((!brawl && hudClass(noLanes)) || cards.length !== (brawl ? 4 : 6)) return false;
+        const row = local.GetParent();
+        for (let panel = row; panel; panel = panel.GetParent()) {
+            if (!panel.IsValid() || panel.visible === false) return false;
+            if (panel === bar) {
+                return local.BHasClass('Dead') && cards.every(card => card.IsValid() &&
+                    card.GetParent() === row && card.visible !== false && !card.BHasClass('Disconnected') &&
+                    dead(card) && card.BHasClass('LocalPlayer') === (card === local));
+            }
+        }
+        return false;
+    }
+
+    // The local portrait is a separate, one-shot request. Never add it to
+    // teammate ranking, enter retry polling or delay a living ally for feedback.
+    function waitForReturn(cards, local, now) {
+        status('Waiting for a living teammate.');
+        if (!wiped(cards, local)) return;
+        if (!session.wipe) {
+            session.wipe = {};
+            session.clockBaseline = null;
+            session.laneDeadline = 0;
+            log('Team wipe at +' + (now - session.startedAt) + 'ms. Waiting for first return.');
+        }
+        const wipe = session.wipe;
+        const mode = hudClass(['spec_mode']);
+        if (!mode || wipe.done || (session.selfRequested && wipe.sentAt === undefined)) return;
+        cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
+        const slot = cards.indexOf(local) + 1;
+        const { marks, label, state } = cameraState(cards, [], { mode });
+        const self = marks.includes(slot) || label === slot;
+        if (wipe.sentAt !== undefined) {
+            if (self || now - wipe.sentAt >= 1000) {
+                wipe.done = true;
+                log('Wipe feedback after=' + (now - wipe.sentAt) + 'ms local=' + slot + ' ' + state);
+            }
+            return;
+        }
+        // Leave the native death view alone unless the HUD identifies another
+        // portrait. Either indicator on self is enough to suppress the click.
+        if (self || (!marks.length && typeof label !== 'number')) return;
+        const button = local.FindChild('SpectatePlayerButtonPanel');
+        if (blockedBy(button) || button.GetParent() !== local || !wiped(cards, local)) return;
+        session.selfRequested = true;
+        wipe.sentAt = Date.now();
+        session.clicks++;
+        log('Activating portrait ' + slot + ' (wipe, self only). At +' +
+            (wipe.sentAt - session.startedAt) + 'ms. ' + state);
         try {
-            // DeadLabel is the hero level. Read only this portrait's countdown.
-            const inner = childWithClass(card.FindChildTraverse('HeroContents'), 'HeroInnerContent');
-            const death = childWithClass(inner, 'DeathStatus');
-            const container = childWithClass(death, 'RespawnContainer');
-            const timer = childWithClass(container, 'RespawnTimer');
-            const text = timer && timer.text;
-            if (typeof text === 'string' && /^\s*\d+\s*$/.test(text)) seconds = Number(text);
+            $.DispatchEvent('Activated', button, 'mouse');
         } catch (error) {
-            optionalFailure('respawn timer', error);
+            log(failure('Activation failed', error) + ' on local portrait during wipe.');
         }
-        // A missing label can briefly interrupt the countdown at revival.
-        if (seconds === null) return now < session.respawnDeadline;
-        if (seconds > 3) return false;
-        // Allow a final HUD update after zero, but never extend a stuck timer.
-        if (!session.respawnDeadline) {
-            session.respawnDeadline = now + 4000;
-            status('Keeping watched teammate. Respawn in ' + seconds + 's. At +' + (now - session.startedAt) + 'ms.');
-        }
-        return now < session.respawnDeadline;
     }
 
     function sinceDeath(now) {
         return ((now - session.startedAt) / 1000).toFixed(1) + 's';
     }
 
+    // A death cancels the camera request. Keep only its retry budget while
+    // the original fallback is alive, so a bouncing flag cannot renew it.
+    function interruptedReturn(card) {
+        return session.interrupted && session.interrupted.find(r => r.target === card);
+    }
+
+    function returnBlocked(card) {
+        const prior = interruptedReturn(card);
+        return prior && (prior.attempts >= 2 || pollStartedAt < prior.nextAt);
+    }
+
     function canReturnToParty(current, living, mode) {
         if (!session.verified || !matchParty || matchParty.elapsed === undefined || matchParty.elapsed < 600) return false;
         const candidate = matchParty.members.some(({ card }) => {
-            if (card === current || !living.includes(card) || !available(card, mode)) return false;
+            if (card === current || !living.includes(card) || returnBlocked(card) || !available(card, mode)) return false;
             const player = portrait(card);
             return player && player.party;
         });
@@ -617,7 +699,7 @@
             log('Death ' + (++deathNumber) + ' / ' + version + ' / clockSeconds=' +
                 (Number.isFinite(elapsed) ? elapsed : '-') + ' pollGapMs=' + pollGap);
             status('Local death detected.');
-            session = { local, startedAt: now,
+            session = { local, startedAt: now, recoverAt: 0, recovered: false,
                 following: null, request: null, result: '', warnings: {},
                 trace: { samples: 8, events: 8, entries: 4 }, clicks: 0, changes: 0 };
         }
@@ -631,45 +713,63 @@
             feedback.previous = now;
         }
         stage = 'living teammates';
-        const living = cards.filter(p => !p.BHasClass('LocalPlayer') && !p.BHasClass('Dead') &&
-            !p.BHasClass('Disconnected') && p.visible !== false);
+        const living = cards.filter(livingAlly);
         // Test the previous target first. Deadlock may already have moved the
         // camera elsewhere in the same frame that the watched player died.
         const previous = session.following || (session.request && session.request.target);
         // Don't restart a pending return if the member's connection bounces
         // while the original fallback is still alive.
         const returning = session.request && living.includes(session.request.partyFallback);
-        if (previous && !living.includes(previous) && !returning) {
-            // Only hold a camera the HUD confirmed on this teammate.
-            if (session.following && session.verified && cards.includes(previous) && shortRespawn(previous, now)) {
-                const changed = watchedCard(living, { mode: hudClass(['spec_mode']) });
-                if (changed) cameraChange(cards, changed, now, true);
-                return;
+        if (returning && !living.includes(previous) && cards.includes(previous) && dead(previous)) {
+            const { target, partyFallback, attempts, nextAt, clicked } = session.request;
+            const prior = (session.interrupted || []).filter(r => r.target !== target && cards.includes(r.target));
+            if (attempts) prior.push({ target, attempts, nextAt });
+            session.interrupted = prior;
+            // The fallback was confirmed before this promotion. If the game
+            // lands on the dead member late, recover that same living choice.
+            follow(partyFallback, { automatic: true });
+            if (clicked) {
+                session.recovered = false;
+                session.recoverAt = 0;
             }
+            session.result = 'Party target died before confirmation. Resuming living fallback.';
+            status(session.result);
+        } else if (previous && !living.includes(previous) && !returning) {
+            session.interrupted = null;
             const reason = cards.indexOf(previous) < 0 ? 'left the team' :
                 previous.BHasClass('Disconnected') ? 'disconnected' :
-                previous.BHasClass('Dead') ? 'died' : 'became unavailable';
+                dead(previous) ? 'died' : 'became unavailable';
+            session.recovered = false;
             log('Previous target ' + reason + '. At +' + (now - session.startedAt) + 'ms.');
             follow(null);
-        } else if (session.respawnDeadline) {
-            session.respawnDeadline = 0;
-            status('Watched teammate respawned. At +' + (now - session.startedAt) + 'ms.');
         }
-        if (!living.length) {
-            status('Waiting for a living teammate.');
-            return follow(null);
-        }
+        if (!living.length) return waitForReturn(cards, local, now);
 
         stage = 'watched portrait';
         const mode = hudClass(['spec_mode']);
         const view = { mode };
-        const watched = watchedCard(living, view);
+        const watched = watchedCard(cards, living, view);
+        // If the camera leaves a confirmed living ally for a dead portrait,
+        // resume that exact choice once. Do not rerank a manual selection.
+        const queued = session.request;
+        if (queued && queued.recovery && !queued.clicked && !watched && !showsDead(cards, view)) {
+            return follow(queued.target, { automatic: queued.automatic });
+        }
+        if (!watched && session.following && session.verified && !session.recovered &&
+            now >= session.recoverAt && showsDead(cards, view) && available(session.following, mode)) {
+            const target = session.following;
+            const automatic = session.automatic;
+            follow(null);
+            session.trace.rankedAt = now;
+            session.request = { target, recovery: true, automatic, rule: 'resume-living', attempts: 0, nextAt: 0 };
+        }
+        const pending = session.request;
+        const fixed = session.wipe || (pending && (pending.firstReturn || pending.recovery));
         if (session.trace.tail) traceFollow(cards, living, view, now);
         if (session.entryAt === undefined && (mode || watched)) session.entryAt = now;
-        const pending = session.request;
         // Give a transient GameTime failure one more poll before relying on
         // the saved lane (or scores). Still observe manual switches immediately.
-        const waitForClock = partner === undefined && !session.missingClock;
+        const waitForClock = !fixed && partner === undefined && !session.missingClock;
         session.missingClock = partner === undefined;
         if (session.missingClock) partner = lane && lane.partner;
         // The first watched marker can be Deadlock's default camera. A
@@ -677,7 +777,9 @@
         const before = pending ? pending.baseline : session.clockBaseline;
         session.clockBaseline = waitForClock && !pending && !session.following ? watched : null;
         if (watched && (!pending || watched !== pending.target)) {
-            if (before && before !== watched && living.includes(before)) {
+            // Switching away from a dead view to any other living ally can
+            // be a manual choice, even when there was no living baseline.
+            if ((pending && fixed) || (before && before !== watched && living.includes(before))) {
                 return cameraChange(cards, watched, now);
             }
             if (pending) pending.baseline = watched;
@@ -708,8 +810,8 @@
             finishFeedback('timeout');
         }
         // Keep priority current while waiting for the button and before a retry.
-        if (!pending || (pending.attempts < 2 && now >= pending.nextAt && watched !== pending.target)) {
-            const best = choose(cards.filter(card => living.includes(card)), watched, partner, mode, now);
+        if (!pending || (!pending.recovery && pending.attempts < 2 && now >= pending.nextAt && watched !== pending.target)) {
+            const best = choose(cards, cards.filter(card => living.includes(card)), watched, partner, view, now);
             if (!best) return status('Waiting for a populated teammate portrait.');
             if (best.skip) {
                 // Drop even a queued retry. Observe the native camera without clicking.
@@ -725,13 +827,17 @@
             }
             if (!pending || pending.target !== best.card) {
                 const partyFallback = pending ? pending.partyFallback : (!partner && best.party && returnFrom);
+                const prior = partyFallback && interruptedReturn(best.card);
                 session.request = { target: best.card, baseline, returnFrom, partyFallback,
-                    attempts: pending ? pending.attempts : 0, nextAt: 0 };
-                log('Chose ' + (best.lane ? 'lane partner' : best.party ? 'party member' : 'teammate') +
+                    firstReturn: best.firstReturn, nextAt: 0,
+                    attempts: Math.max(pending ? pending.attempts : 0, prior ? prior.attempts : 0) };
+                session.wipe = null;
+                log('Chose ' + (best.firstReturn ? 'first return' :
+                    best.lane ? 'lane partner' : best.party ? 'party member' : 'teammate') +
                     ' in portrait ' + (cards.indexOf(best.card) + 1) + '.');
             }
             // The winner can stay the same while the basis for choosing them changes.
-            session.request.rule = best.lane ? 'lane' :
+            session.request.rule = best.firstReturn ? 'first-return' : best.lane ? 'lane' :
                 (best.remembered ? 'remembered/' : best.party ? 'party/' : 'team/') + best.reason;
             if (best.wait) {
                 traceCamera(cards, living, view, now, 'wait', 'lane');
@@ -740,6 +846,8 @@
         }
         stage = 'camera target';
         const request = session.request;
+        const limit = request.recovery ? 1 : 2;
+        const automatic = request.recovery ? request.automatic : !request.firstReturn;
         const slot = cards.indexOf(request.target) + 1;
         if (watched === request.target) {
             if (!request.clicked) traceEntry(cards, slot, now);
@@ -748,13 +856,14 @@
             status((request.clicked ? 'Confirmed' : 'Already watching') + ' portrait ' + slot +
                 ' via ' + source + '.');
             session.result = lastStatus;
-            return follow(watched, { automatic: true });
+            return follow(watched, { automatic });
         }
         if (now < request.nextAt) return traceCamera(cards, living, view, now, 'pending', '-');
-        if (request.attempts >= 2) {
+        if (request.attempts >= limit) {
             const reason = watched ? 'Another portrait is selected.' : 'No watched portrait detected.';
             status('Could not confirm portrait ' + slot + '. ' + reason + ' Stopping retries.');
-            return follow(watched || request.target, { verified: !!watched, automatic: !watched });
+            const fallback = living.includes(request.target) ? request.target : request.partyFallback;
+            return follow(watched || fallback, { verified: !!watched, automatic: !watched && automatic });
         }
 
         // Each portrait owns a button with the same ID. Resolve it on the
@@ -775,6 +884,9 @@
             return status('Button unavailable on portrait ' + slot + '.');
         }
         traceCamera(cards, living, view, now, 'before', 'ready');
+        // A death or local respawn can land while the HUD lays out the button.
+        if (!local.BHasClass('Dead') || button.GetParent() !== request.target ||
+            !livingAlly(request.target)) return;
         request.attempts++;
         request.clicked = true;
         // Dispatch before writing click diagnostics. The watched card is the
@@ -783,6 +895,10 @@
         session.clicks++;
         request.sentAt = Date.now();
         request.nextAt = request.sentAt + 1000;
+        // Switching among living allies cannot rearm recovery or shorten
+        // the retry interval while dead markers flicker.
+        session.recoverAt = request.nextAt;
+        if (request.recovery) session.recovered = true;
         try {
             $.DispatchEvent('Activated', button, 'mouse');
         } catch (error) {
@@ -799,7 +915,7 @@
             log(session.entryAt === undefined ? 'First click attempt via visible button only.' :
                 'First click attempt ' + (now - session.entryAt) + 'ms after first spectator HUD signal.');
         }
-        const detail = 'portrait ' + slot + ' (attempt ' + request.attempts + '/2).';
+        const detail = 'portrait ' + slot + ' (attempt ' + request.attempts + '/' + limit + ').';
         log('Dispatch +' + (request.sentAt - session.startedAt) + 'ms. Poll work ' +
             (request.sentAt - pollStartedAt) + 'ms. callMs=' + callMs);
         log('Before activation / ' + sinceDeath(now) + ' / ' +

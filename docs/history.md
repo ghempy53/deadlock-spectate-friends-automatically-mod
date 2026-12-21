@@ -2,7 +2,39 @@
 
 ## Current checkpoint
 
-**v17 diagnostic build · 20 December 2026.** The [Standard trace](testing.md#camera-behavior) records button readiness, poll gaps, the activation call, two independent HUD indicators and the first ordinary follow polls. The separate Sandbox Check package has been retired. Windows testing of this build is pending. There is no claim of a flicker fix.
+**v18 living teammates · 20 December 2026.** The requested rule removes the short revival hold. A full wipe permits one request on the local portrait if another dead player is still selected. The first living teammate observed takes priority on return. The native view, acceptance of local activation and any effect on flickering remain unverified on Windows.
+
+**Offline verification.** Standard `auto-spectate.vpk` is 57,498 bytes, SHA-256 `80286efbaffbe16e2234199e0fc6a30f4f636fe01d954d09aaca9e5f65336c72`. The rebuild matched byte for byte. Against v17 at `69f3570`, the script changed and the layout and both paths stayed the same. All 183 HUD tests passed on source and again on the decompiled script, plus ten install checks.
+
+An additional 8,100 simulated wipes covered early and late Standard play and Street Brawl at 150 offsets and 4, 8 and 16 ms frame intervals. The model varied the default camera, ignored local clicks, a blocked first return, local respawn and manual input. No activation targeted a dead ally. In 23 separate scenarios outside wipes, v18 matched each of v16 and v17 across 20,700 pairs per baseline, including 18,900 activation times and targets and 2,700 manual switches per comparison. These simulations control the timing and the HUD response.
+
+**Interrupted party return.** A mock exposed a separate failure in the first local v18 build at `3b42667`. A friend returned, received a request while alive, died 64 ms later and became the marked target at 96 ms. The mod kept waiting for the dead friend even though a confirmed living teammate remained available. The revised v18 cancels the pending switch and can resume that living teammate once for each dispatched return. The same attempt limit applies through intermittent death flags. Tests cover current and remembered members, late bar or portrait changes, ignored requests, a second interrupted request, manual control and local respawn.
+
+### Solo ranked · v17 · 20 December 2026
+
+The solo player confirmed v17 before clearing F7. The log contains seven complete v17 death intervals through respawn. The client reported build 10973, revision 11359858. The installed VPK hash is unknown. Allied portraits from left to right were Pocket, Kelvin, Silver, Lady Geist, Haze (local) and Drifter. The 12:23 screenshot shows Pocket after death 4. Pocket had six kills at selection and seven by the screenshot.
+
+Times are the clock at death detection. The two hero columns are HUD readings. The player reported the visible outcome independently. The first visible hero and manual input were not reported. No later camera changes were logged. Confidence is high for the logged actions and each reported transition. The logs cannot identify individual rendered frames.
+
+| Death | Time | Living allies | Initial HUD | Expected and confirmed | Clicks | Bar / marker after click | Visible transition |
+| --- | --- | ---: | --- | --- | ---: | --- | --- |
+| 1 | 5:51 | 5 | Drifter | Drifter, lane | 0 | Already selected | Missed |
+| 2 | 8:01 | 5 | Pocket | Drifter, lane | 1 | 101 / 110 ms | Flicker |
+| 3 | 9:57 | 4 | Drifter | Pocket, 5 kills | 1 | 94 / 108 ms | Clean |
+| 4 | 12:08 | 5 | Lady Geist | Pocket, 6 kills | 1 | 100 / 115 ms | Flicker |
+| 5 | 18:26 | 4 | Lady Geist | Pocket, 7 kills | 1 | 106 / 117 ms | Missed |
+| 6 | 23:27 | 5 | Haze (local) | Pocket, 7 kills | 1 | 94 ms / later | Clean |
+| 7 | 24:50 | 3 | Kelvin | Pocket, 8 kills | 1 | 104 / 116 ms | One flicker |
+
+Drifter was the locked lane partner. Death 3 crossed 10:00 while the mod waited for spectator mode. Only Pocket received a request. Deaths 3–7 logged zero party contenders. All six requests targeted living allies on the first observed usable poll, with 0–1 ms of work before dispatch. Each confirmed on the first attempt. On death 6 the local marker persisted when the bar first named Pocket. The next follow sample showed both on Pocket.
+
+All three flickers started with HUD indicators on a different living teammate. The client also logged camera pose loads for that teammate before the request and the chosen hero afterward. Clean death 3 had the same pattern. Deaths 2 and 4 had all five allies alive. No short revive hold, wipe, retry or dead teammate selection appeared. No evidence connects the pending party bug to this match.
+
+The three flickering entries had 18–22 ms gaps between the last two polls leading into activation and 100–104 ms to the first matching bar sample. The two clean entries had gaps of 12–15 ms and a bar match at 94 ms. Five labeled transitions cannot establish a timing threshold. Keep the existing timing. An offline reconstruction varied six offsets and three frame intervals for each logged entry, supplying the HUD responses. Both v17 and revised v18 matched all 126 expected initial choices and click counts per version. This checks selection only.
+
+### v17 baseline
+
+**v17 diagnostic build · 20 December 2026.** The [Standard trace](testing.md#camera-behavior) records button readiness, poll gaps, the activation call, two independent HUD indicators and the first ordinary follow polls. The separate Sandbox Check package has been retired. The solo ranked observations above establish that flicker can still occur.
 
 **Offline verification.** `auto-spectate.vpk` is 50,986 bytes, SHA-256 `1b2a5bcfd7e8c38a96ffdb2d739377d429ed2b1d1d74f15c63faebc95e797aff`. The build reproduced exactly. The two paths and decompiled layout matched Standard v16 at `e5d0141`. The packaged script matched source. All 163 HUD tests passed on each, along with ten checker tests.
 
