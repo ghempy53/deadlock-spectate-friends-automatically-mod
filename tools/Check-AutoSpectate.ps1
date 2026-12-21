@@ -4,8 +4,9 @@
 & {
     param([string]$root = 'C:\Program Files (x86)\Steam\steamapps\common\Deadlock\game\citadel')
     $ErrorActionPreference = 'Stop'
-    $slot = 'pak92_dir.vpk'
-    $known = @{
+    # The first entry is the current Standard download. Keep old hashes for upgrades.
+    $known = [ordered]@{
+        '1b2a5bcfd7e8c38a96ffdb2d739377d429ed2b1d1d74f15c63faebc95e797aff' = 'Standard v17'
         '52857f7a6d7cc2c0ee8fbd37e2cdbf973bb6f6af7189cc583f9e6c6a9a09ece4' = 'Sandbox Check v16'
         'df554e6f6cedd6a956f356e9d0ea51f4b676cb6b75a27be20e0b9a2f56b907d0' = 'Standard v16'
         '0863dadb2c282352c01c2464d29a48ddd63d228a94f5a4e4ad4707cf680ba943' = 'Sandbox Check v15'
@@ -41,6 +42,8 @@
         '4e0bad8b89f5f3a980c8c101b11c3ec41b9880484788577ab79a6188aea2f37d' = 'Older standard v2'
         '24908598e48371d48f93feeac8b9b2ebfb63270790ad5199d7d23d753e3cdfd9' = 'Original standard'
     }
+    $currentHash = @($known.Keys)[0]
+    $current = $known[$currentHash]
     $watch = [ordered]@{
         'panorama/layout/citadel_hud_top_bar.vxml_c' = 'Top bar'
         'panorama/scripts/auto_spectate.vjs_c' = 'Original script'
@@ -107,7 +110,6 @@
     $failed = 0
     $owners = @{}
     $copies = @()
-    $slotSeen = $false
     $verifiedRoots = @()
     $unknown = @()
     $loose = @{}
@@ -129,28 +131,28 @@
         foreach ($file in Get-ChildItem -LiteralPath $where -File -Force | Sort-Object Name) {
             $id = "$folder/$($file.Name)"
             if ($file.Name -notmatch '^pak(0[1-9]|[1-9][0-9])_dir\.vpk$') {
-                if ($file.Name -match '^pak92|auto[-_]spectate') {
+                if ($file.Name -match '^pak\d+_dir\.vpk\.|auto[-_]spectate') {
                     "Unexpected filename = $id"
                 }
                 continue
             }
             $number = [int]$Matches[1]
             $count++
-            if ($file.Name -eq $slot) { $slotSeen = $true }
             try {
                 $found = @(Read-SpectateIndex $file)
-                if ($file.Name -eq $slot -or $found -contains 'Original script' -or $found -contains 'Root script') {
+                if ($found -contains 'Original script' -or $found -contains 'Root script') {
                     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
                     $variant = $known[$hash]
                     if (!$variant) {
                         $variant = 'Unknown build'
                         if ($enabled) { $unknown += $id }
-                    } elseif ($variant -match ' v(?:[3-9]|[1-9][0-9]+)$' -and $enabled) {
-                        $verifiedRoots += $id
+                    } elseif ($enabled) {
+                        if ($found -contains 'Root script') { $verifiedRoots += $id }
+                        if ($hash -eq $currentHash) { $copies += $id }
+                        else { "HOLD. Older Auto Spectate package = $id ($variant)." }
                     }
                     "$id = $variant ($($file.Length) bytes, SHA256 $($hash.Substring(0,12)))"
                     if (!$enabled) { "Outside active mod paths before stock = $id" }
-                    if ($enabled -and $variant -like 'Sandbox Check*') { $copies += $id }
                 }
                 if (!$enabled) { continue }
                 if ($found -contains 'Original script' -or $found -contains 'Root script') { $scripts += $id }
@@ -165,8 +167,7 @@
         }
     }
     "Checked $count numbered VPKs. Unreadable before stock $failed."
-    if (!$slotSeen) { "No $slot directly in custom or addons." }
-    if (!$copies.Count) { 'No verified Sandbox Check in the numbered VPKs before stock.' }
+    if (!$copies.Count) { "No verified $current in the numbered VPKs before stock." }
     if ($scripts.Count -gt 1) { "Multiple Auto Spectate packages = $($scripts -join ', ')" }
     foreach ($key in $watch.Values) {
         if (!$owners.ContainsKey($key)) { continue }
@@ -181,7 +182,7 @@
     } elseif ($failed -or $scripts.Count -gt 1 -or $loose['Root script'] -or $loose['Original script']) {
         'HOLD. Resolve unreadable files or extra scripts first.'
     } elseif (!$unknown.Count -and $copies.Count -eq 1) {
-        'One verified Sandbox Check. No other base HUD provider found in the checked paths.'
+        "One verified $current. No other base HUD provider found in the checked paths."
     }
     'File inspection only. No changes made.'
 } @args

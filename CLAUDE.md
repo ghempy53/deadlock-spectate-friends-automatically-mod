@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Auto Spectate Friends is a HUD mod for Deadlock, a Valve Source 2 game. When the local player dies, it clicks an allied portrait's spectate button so the camera follows the best teammate. Before 10:00 that is the lane partner. After that it prefers party members, then other teammates, ranked by kills and then souls. Street Brawl uses kills only, and a tie means no click. The mod ships as two VPKs. `README.md` is the manual for players.
+Auto Spectate Friends is a HUD mod for Deadlock, a Valve Source 2 game. When the local player dies, it clicks an allied portrait's spectate button so the camera follows the best teammate. Before 10:00 that is the lane partner. After that it prefers party members, then other teammates, ranked by kills and then souls. Street Brawl uses kills only, and a tie means no click. The mod ships as one Standard VPK. `README.md` is the manual for players.
 
 ## Files
 
@@ -9,9 +9,9 @@ Auto Spectate Friends is a HUD mod for Deadlock, a Valve Source 2 game. When the
 | `src/auto_spectate.js` | The whole mod: one Panorama script that `base_hud` loads |
 | `tests/auto_spectate.test.js` | `node:test` suite. Runs the script in `node:vm` against a mock Panel tree, a fake `$` and a fake clock |
 | `tests/test_install_check.py` | `unittest` suite for the checker. Needs PowerShell |
-| `tools/build.py` | Builds and verifies both VPKs with Modlock |
+| `tools/build.py` | Builds and verifies the Standard VPK with Modlock |
 | `tools/Check-AutoSpectate.ps1` | Read-only Windows install checker that users paste into PowerShell |
-| `auto-spectate.vpk`, `auto-spectate-sandbox-check.vpk` | Committed release builds. The README download links point at them |
+| `auto-spectate.vpk` | Standard build linked from the README |
 | `docs/development.md` | Developer notes: "Resume here" (the current next steps), HUD internals, verification and release steps |
 | `docs/testing.md` | Player-facing install checks and camera tests |
 | `docs/history.md` | Evidence log: current checkpoint and per-version playtest and simulation results |
@@ -22,7 +22,7 @@ Auto Spectate Friends is a HUD mod for Deadlock, a Valve Source 2 game. When the
 - `node --test` runs the main suite. It takes about 2 s and needs Node 20 or newer. Run it after every change.
 - `node --check src/auto_spectate.js` is a quick syntax check.
 - `python3 tests/test_install_check.py -v` needs `pwsh` or `powershell` on PATH. Claude cloud sessions don't have it, so the owner runs it on Windows before each release.
-- `python3 tools/build.py` needs Modlock v0.1.150 (on PATH, in `.tools/` or named by `MODLOCK`). On first run it downloads the pinned `base_hud.xml` into `build/`. Add `--check` to compare both committed VPKs to a fresh build without replacing them.
+- `python3 tools/build.py` needs Modlock v0.1.150 (on PATH, in `.tools/` or named by `MODLOCK`). On first run it downloads the pinned `base_hud.xml` into `build/`. Add `--check` to compare the committed VPK to a fresh build without replacing it.
 
 There is no `package.json` and there are no dependencies. Keep it that way.
 
@@ -41,17 +41,17 @@ There is no `package.json` and there are no dependencies. Keep it that way.
 - **`observeParty()` and `observeMarkers()`** track allied party markers across deaths and reconnects in the current Standard match. A replacement card needs a matching name check and a unique matching hero. Never promote a teammate based on slot or display name alone.
 - **`choose()`** tries the lane partner first, with a 400 ms grace period for its button. Then living party members (current or remembered in Standard, current only in Street Brawl), then everyone else. It ranks by kills, then souls. A missing value skips that stat. A tie keeps the watched player or takes the leftmost.
 - **Click.** `$.DispatchEvent('Activated', <card>.SpectatePlayerButtonPanel, 'mouse')`, at most 2 attempts per selection, at least 1 s apart. A target death can start a new selection. A click is confirmed by the `SpectatorTarget` class or by a single name match on the spectate bar.
-- **Sandbox Check** is the same script. That VPK's layout also adds an `ASCheck` panel, which `showCheck()` fills in when present.
+- **Diagnostics.** Use bounded F7 samples on the existing polls. Keep the Standard layout free of test panels.
 - **Game coupling.** Class names and panel IDs mirror GameTracking-Deadlock at revision `f01138fa…` ([development notes](docs/development.md#how-the-hud-works)). Compare Valve updates only on explicit request. Use the [playtest history](docs/history.md) before asking for another check.
 
 ## Invariants
 
-- **Privacy.** F7 output and the status panel must never contain player names, Steam IDs, panel text or exception messages. Log only fixed strings, portrait numbers, counts, parsed numbers, stage names and exception types from `failure()`'s allowlist. The Sandbox Check title can show the validated game clock. Every new log line needs a test asserting that names don't leak.
+- **Privacy.** F7 output must never contain player names, Steam IDs, panel text or exception messages. Log only fixed strings, portrait numbers, counts, parsed numbers, stage names and exception types from `failure()`'s allowlist. Every new log line needs a test asserting that names don't leak.
 - **Clicks.** Click only the chosen card's own button, because IDs repeat across portraits. Never move the cursor, open the scoreboard or send console commands.
 - **Manual choices.** Respect manual camera choices. Never cycle through targets. Keep retries bounded.
 - **Bounded polling.** Keep every-frame polling (`pollDelay()` returning 0) in short, bounded windows.
 - **Stale panels.** Any panel read can throw. Optional reads go through `optionalFailure()`, which assumes an active `session`, so call them only inside `update()`.
-- **VPKs.** Never edit a `.vpk` by hand. Both VPKs contain `src/auto_spectate.js` byte for byte, so a change to the script means a rebuild.
+- **VPKs.** Never edit a `.vpk` by hand. The VPK contains `src/auto_spectate.js` byte for byte, so a change to the script means a rebuild.
 - **Checker.** The checker stays read-only and offline. Never remove old hashes from `$known`.
 
 ## Release checklist
@@ -60,8 +60,8 @@ Every behavior change ships as a new version (vN).
 
 1. Change the script and tests. Set `version` in `src/auto_spectate.js` and update the README examples. The builder and tests read that version.
 2. Run `node --test` and `python3 tools/build.py`.
-3. Add both printed SHA-256 hashes to the top of `$known` in `tools/Check-AutoSpectate.ps1` and keep every older entry.
-4. Run `python3 tools/build.py --check` and the Windows checker tests. Commit the script, tests, tools, README and both VPKs together.
+3. Add the printed SHA-256 hash to the top of `$known` in `tools/Check-AutoSpectate.ps1` and keep every older entry.
+4. Run `python3 tools/build.py --check` and the Windows checker tests. Commit the script, tests, tools, README and Standard VPK together.
 
 ## Conventions
 

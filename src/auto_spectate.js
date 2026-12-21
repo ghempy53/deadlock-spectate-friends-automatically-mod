@@ -9,7 +9,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const version = 'v16';
+    const version = 'v17';
     const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
@@ -30,7 +30,7 @@
     let lastStatus = '';
     let hudError = '';
     let stage = '';
-    let lastResult = '';
+    let deathNumber = 0;
 
     // Panel text and exception messages can contain player names. Only report
     // our own stage names and standard exception types.
@@ -249,9 +249,12 @@
         return partner;
     }
 
-    function buttonReady(button) {
-        return button && button.IsValid() && button.visible !== false &&
-            button.enabled !== false && button.actuallayoutheight !== 0;
+    // Report the first failing gate without a second read of a changing panel.
+    function blockedBy(button) {
+        if (!button || !button.IsValid()) return 'invalid';
+        if (button.visible === false) return 'invisible';
+        if (button.enabled === false) return 'disabled';
+        return button.actuallayoutheight === 0 ? 'collapsed' : '';
     }
 
     function portrait(card, brawl = false) {
@@ -279,11 +282,13 @@
 
     function available(card, mode) {
         const button = card.FindChild('SpectatePlayerButtonPanel');
-        return buttonReady(button) && exposed(button, mode);
+        return !blockedBy(button) && exposed(button, mode);
     }
 
     function choose(living, watched, partner, mode, now) {
         stage = 'teammate portraits';
+        session.trace.rankedAt = now;
+        session.trace.group = null;
         if (partner) {
             const pending = session.request;
             const present = living.includes(partner);
@@ -320,6 +325,9 @@
         // Keep its budget while the original fallback is still available.
         if (!party.length && session.request && living.includes(session.request.partyFallback)) return null;
         const group = party.length ? party : players;
+        // Retain only this decision's cards and parsed stats until the next choice.
+        // The trace must never force a score read, even for a sole contender.
+        session.trace.group = group;
         stage = 'teammate ranking';
         let leaders = group;
         let reason;
@@ -362,17 +370,22 @@
         return best;
     }
 
-    function barName(mode) {
+    function barName(view) {
         // Some HUDs expose only the spectate bar. Never guess between namesakes.
         const core = bar.GetParent();
         const gameplay = core && core.FindChild('gameplay_hud');
         const container = gameplay && gameplay.FindChild('spectate_container');
         const spec = container && container.FindChild('spectate_bar');
-        if (!spec || !spec.BHasClass('spectatingUnit')) return null;
+        view.barState = 'missing';
+        if (!spec) return null;
+        view.barState = 'inactive';
+        if (!spec.BHasClass('spectatingUnit')) return null;
         // The collapsed bar can retain the last name until the new camera loads.
         // A custom HUD may show the bar without putting spec_mode on an ancestor.
+        view.barState = 'collapsed';
         if (spec.visible === false || spec.actuallayoutheight === 0) return null;
-        if (!mode && !(spec.visible && spec.actuallayoutheight > 0)) return null;
+        if (!view.mode && !(spec.visible && spec.actuallayoutheight > 0)) return null;
+        view.barState = 'open';
         const target = spec.FindChildTraverse('spectate_target') || spec;
         return nameOf(childWithClass(target, 'playerName'));
     }
@@ -381,7 +394,7 @@
         view.marked = living.find(card => card.BHasClass('SpectatorTarget'));
         if (view.marked) return view.marked;
         try {
-            view.name = barName(view.mode);
+            view.name = barName(view);
             if (!view.name) return null;
             view.matches = living.filter(card => nameOf(nameLabel(card)) === view.name);
             return view.matches.length === 1 ? view.matches[0] : null;
@@ -392,27 +405,9 @@
         }
     }
 
-    // A dead portrait can still carry a camera marker. Observe the whole row
-    // independently of selection, without keeping any player text in the session.
-    function traceCamera(cards, living, view, now, phase, button) {
-        const trace = session.trace;
-        const elapsed = now - session.startedAt;
-        const request = session.request;
-        const sample = phase === 'wait' || phase === 'pending';
-        if (sample) {
-            const entering = session.entryAt !== undefined && now - session.entryAt < entryWindowMs;
-            if (!trace.samples || !(entering || (elapsed >= 3000 && elapsed < 5000) ||
-                (phase === 'pending' && now < request.nextAt))) return;
-            // After the initial frames, sample slow responses at most ten
-            // times per second. Selection still checks every scheduled frame.
-            if (phase === 'pending' && now - request.sentAt > 100) {
-                if (now < request.nextSample) return;
-                request.nextSample = now + 100;
-            }
-        } else if (!trace.events) return;
-
-        // Optional or stale panels must never suppress the native activation.
-        let state = 'unreadable';
+    // Read the bar independently of the marker, including dead portraits.
+    // Keep only slots and fixed states. Optional panel failures cannot veto a click.
+    function cameraState(cards, living, view) {
         try {
             const marks = [];
             let row = '';
@@ -424,7 +419,7 @@
             }
             let label = view.unreadable ? '?' : '-';
             try {
-                const name = view.marked ? barName(view.mode) : view.name;
+                const name = view.marked ? barName(view) : view.name;
                 if (name && !view.unreadable) {
                     const matches = cards.filter(card => view.matches && living.includes(card) ?
                         view.matches.includes(card) : nameOf(nameLabel(card)) === name);
@@ -432,15 +427,109 @@
                         matches.length ? 'ambiguous' : 'unknown';
                 }
             } catch (_) { label = '?'; }
-            state = 'row=' + row + ' marks=' + (marks.join(',') || '-') + ' bar=' + label +
-                ' mode=' + (view.mode ? 1 : 0) + ' selected=' + (hudClass(['player_selected']) ? 1 : 0);
-        } catch (_) { /* The selection path has its own error reporting. */ }
-        const detail = 'target=' + (cards.indexOf(request.target) + 1) + ' button=' + button +
-            ' rule=' + request.rule + ' ' + state;
+            const state = 'row=' + row + ' marks=' + (marks.join(',') || '-') + ' bar=' + label +
+                ' mode=' + (view.mode ? 1 : 0) + ' selected=' + (hudClass(['player_selected']) ? 1 : 0) +
+                ' barState=' + (label === '?' ? '?' : view.barState) +
+                ' scoreboard=' + (hudClass(['wants_scoreboard']) ? 1 : 0);
+            return { marks, label, state };
+        } catch (_) { return { marks: [], label: '?', state: 'unreadable' }; }
+    }
+
+    function finishFeedback(outcome) {
+        const trace = session.trace;
+        const f = trace.feedback;
+        if (!f) return;
+        trace.feedback = null;
+        log('Feedback click=' + session.clicks + ' end=' + outcome + ' polls=' + f.polls +
+            ' firstPollMs=' + f.first + ' maxGapMs=' + f.maxGap +
+            ' firstMarkMs=' + f.marker + ' firstBarMs=' + f.bar);
+    }
+
+    // A match can precede agreement of the two indicators. Observe the first
+    // three normal follow polls only. Never hold the camera or schedule a poll.
+    function traceFollow(cards, living, view, now) {
+        const tail = session.trace.tail;
+        if (now - tail.at > 750) {
+            session.trace.tail = null;
+            return;
+        }
+        if (++tail.polls === 3) session.trace.tail = null;
+        try {
+            const ordered = cards.slice().sort((a, b) => a.actualxoffset - b.actualxoffset);
+            const { state } = cameraState(ordered, living, view);
+            if (tail.polls === 1 || tail.state !== state) {
+                log('Follow +' + (now - session.startedAt) + 'ms afterMatchMs=' + (now - tail.at) +
+                    ' target=' + (ordered.indexOf(tail.card) + 1) + ' ' + state);
+            }
+            tail.state = state;
+        } catch (_) { session.trace.tail = null; }
+    }
+
+    // Only format the stats already read by selection. Never fetch labels for F7.
+    function contenders(cards, group) {
+        const stat = value => Number.isFinite(value) ? value : '-';
+        return group && group.map(p =>
+            (cards.indexOf(p.card) + 1) + (p.remembered ? 'r' : p.party ? 'p' : 't') +
+            '/' + stat(p.kills) + '/' + stat(p.souls)).join(',') || '-';
+    }
+
+    // Format after the native call or on a no-click match.
+    function traceEntry(cards, slot, now) {
+        const trace = session.trace;
+        if (!trace.entries) return;
+        trace.entries--;
+        const previous = trace.waitAt === undefined ? '-' :
+            trace.waitSlot + '/' + trace.waitReason + '/' + (now - trace.waitAt);
+        trace.waitAt = undefined;
+        log('Entry +' + (now - session.startedAt) + 'ms target=' + slot + ' pollGapMs=' + pollGap +
+            ' scheduledMs=' + scheduledMs + ' lastWait=' + previous +
+            ' rankAgeMs=' + (now - trace.rankedAt) + ' contenders=' + contenders(cards, trace.group));
+    }
+
+    function traceCamera(cards, living, view, now, phase, button, gate = '-') {
+        const trace = session.trace;
+        const elapsed = now - session.startedAt;
+        const request = session.request;
+        const slot = cards.indexOf(request.target) + 1;
+        const sample = phase === 'wait' || phase === 'pending';
+        const feedback = trace.feedback;
+        if (phase === 'wait') {
+            trace.waitAt = now;
+            trace.waitSlot = slot;
+            trace.waitReason = gate === '-' ? button : gate;
+            const entering = session.entryAt !== undefined && now - session.entryAt < entryWindowMs;
+            if (!trace.samples || !(entering || (elapsed >= 3000 && elapsed < 5000))) return;
+        } else if (phase === 'pending' || phase === 'match') {
+            // A late match is still informative after the retry deadline
+            // when the control stayed blocked and no second click was sent.
+            if (!feedback && (phase === 'pending' || !trace.events)) return;
+            // Include the observed 100–150 ms responses before thinning optional
+            // reads. The first matching poll always captures both HUD signals.
+            if (phase === 'pending' && (now - request.sentAt > 160 || feedback.polls > 64)) {
+                if (now < feedback.nextSample) return;
+                feedback.nextSample = now + 100;
+            }
+        } else if (!trace.events) return;
+
+        const { state, marks, label } = cameraState(cards, living, view);
+        if (feedback && (phase === 'pending' || phase === 'match')) {
+            const delay = now - request.sentAt;
+            if (feedback.marker === '-' && marks.includes(slot)) feedback.marker = delay;
+            if (feedback.bar === '-' && label === slot) feedback.bar = delay;
+            if (phase === 'match') finishFeedback('match');
+        }
+        if (phase === 'match' || phase === 'already') {
+            trace.tail = { at: now, card: request.target, polls: 0 };
+        }
+        const detail = 'target=' + slot + ' button=' + button + ' rule=' + request.rule + ' ' + state +
+            (gate === '-' ? '' : ' gate=' + gate);
         if (sample) {
-            if (phase === trace.phase && detail === trace.last) return;
+            if (!trace.samples || (phase === trace.phase && detail === trace.last)) return;
             trace.samples--;
-        } else trace.events--;
+        } else {
+            if (!trace.events) return;
+            trace.events--;
+        }
         trace.phase = phase;
         trace.last = detail;
         const delay = phase === 'match' ? ' after=' + (now - request.sentAt) + 'ms' : '';
@@ -448,6 +537,10 @@
     }
 
     function follow(card, { verified = true, automatic = false } = {}) {
+        finishFeedback('stopped');
+        session.trace.group = null;
+        session.trace.waitAt = undefined;
+        if (!card) session.trace.tail = null;
         session.following = card;
         session.verified = verified;
         session.automatic = automatic;
@@ -458,6 +551,7 @@
 
     // A HUD change alone cannot identify who moved the camera.
     function cameraChange(cards, card, now, duringRevival = false) {
+        finishFeedback('camera-change');
         if (++session.changes > 6) {
             if (session.changes === 7) {
                 status('Camera changed repeatedly. Further changes counted at respawn.');
@@ -517,14 +611,24 @@
         return target && target.populated && !target.party;
     }
 
-    function update(cards, local, partner) {
+    function update(cards, local, partner, elapsed) {
         const now = Date.now();
         if (!session) {
+            log('Death ' + (++deathNumber) + ' / ' + version + ' / clockSeconds=' +
+                (Number.isFinite(elapsed) ? elapsed : '-') + ' pollGapMs=' + pollGap);
             status('Local death detected.');
-            lastResult = '';
             session = { local, startedAt: now,
                 following: null, request: null, result: '', warnings: {},
-                trace: { samples: 8, events: 8 }, clicks: 0, changes: 0 };
+                trace: { samples: 8, events: 8, entries: 4 }, clicks: 0, changes: 0 };
+        }
+        // Count update polls even if this one ends in a timeout or a manual
+        // change. A pause shows up as a gap, never as synthetic feedback.
+        const feedback = session.trace.feedback;
+        if (feedback) {
+            if (feedback.polls === 0) feedback.first = now - feedback.previous;
+            feedback.polls++;
+            feedback.maxGap = Math.max(feedback.maxGap, now - feedback.previous);
+            feedback.previous = now;
         }
         stage = 'living teammates';
         const living = cards.filter(p => !p.BHasClass('LocalPlayer') && !p.BHasClass('Dead') &&
@@ -560,6 +664,7 @@
         const mode = hudClass(['spec_mode']);
         const view = { mode };
         const watched = watchedCard(living, view);
+        if (session.trace.tail) traceFollow(cards, living, view, now);
         if (session.entryAt === undefined && (mode || watched)) session.entryAt = now;
         const pending = session.request;
         // Give a transient GameTime failure one more poll before relying on
@@ -599,12 +704,20 @@
         // Hero Sandbox can display portraits in reverse child order.
         stage = 'portrait order';
         cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
+        if (pending && pending.clicked && now >= pending.nextAt && watched !== pending.target) {
+            finishFeedback('timeout');
+        }
         // Keep priority current while waiting for the button and before a retry.
         if (!pending || (pending.attempts < 2 && now >= pending.nextAt && watched !== pending.target)) {
             const best = choose(cards.filter(card => living.includes(card)), watched, partner, mode, now);
             if (!best) return status('Waiting for a populated teammate portrait.');
             if (best.skip) {
                 // Drop even a queued retry. Observe the native camera without clicking.
+                if (!session.trace.skipped) {
+                    session.trace.skipped = true;
+                    log('Brawl skip +' + (now - session.startedAt) + 'ms contenders=' +
+                        contenders(cards, session.trace.group));
+                }
                 follow(watched);
                 status(best.skip);
                 session.result = lastStatus;
@@ -629,6 +742,7 @@
         const request = session.request;
         const slot = cards.indexOf(request.target) + 1;
         if (watched === request.target) {
+            if (!request.clicked) traceEntry(cards, slot, now);
             const source = view.marked ? 'SpectatorTarget' : 'spectate bar';
             traceCamera(cards, living, view, now, request.clicked ? 'match' : 'already', '-');
             status((request.clicked ? 'Confirmed' : 'Already watching') + ' portrait ' + slot +
@@ -648,15 +762,16 @@
         stage = 'spectate button';
         const button = request.target.FindChild('SpectatePlayerButtonPanel');
         if (!button || !button.IsValid()) {
-            traceCamera(cards, living, view, now, 'wait', 'missing');
+            traceCamera(cards, living, view, now, 'wait', 'missing', button ? 'invalid' : 'absent');
             return status('Missing button on portrait ' + slot + '.');
         }
         if (!exposed(button, mode)) {
             traceCamera(cards, living, view, now, 'wait', 'hidden');
             return status('Waiting for spectator mode.');
         }
-        if (!buttonReady(button)) {
-            traceCamera(cards, living, view, now, 'wait', 'blocked');
+        const blocked = blockedBy(button);
+        if (blocked) {
+            traceCamera(cards, living, view, now, 'wait', 'blocked', blocked);
             return status('Button unavailable on portrait ' + slot + '.');
         }
         traceCamera(cards, living, view, now, 'before', 'ready');
@@ -673,6 +788,12 @@
         } catch (error) {
             failed = failure('Activation failed', error);
         }
+        const callMs = Date.now() - request.sentAt;
+        traceEntry(cards, slot, now);
+        if (session.clicks <= 4) {
+            session.trace.feedback = { polls: 0, first: '-', maxGap: 0, previous: request.sentAt,
+                marker: '-', bar: '-', nextSample: 0 };
+        }
         if (!session.clicked) {
             session.clicked = true;
             log(session.entryAt === undefined ? 'First click attempt via visible button only.' :
@@ -680,7 +801,7 @@
         }
         const detail = 'portrait ' + slot + ' (attempt ' + request.attempts + '/2).';
         log('Dispatch +' + (request.sentAt - session.startedAt) + 'ms. Poll work ' +
-            (request.sentAt - pollStartedAt) + 'ms.');
+            (request.sentAt - pollStartedAt) + 'ms. callMs=' + callMs);
         log('Before activation / ' + sinceDeath(now) + ' / ' +
             (watched ? 'Watching portrait ' + (cards.indexOf(watched) + 1) + '.' : 'No watched portrait detected.'));
         status('Activating ' + detail);
@@ -692,7 +813,6 @@
         bar = null;
         matchParty = null;
         lane = null;
-        lastResult = '';
         session = null;
         status('Waiting for ' + name + '.');
     }
@@ -721,7 +841,6 @@
             bar = current;
             matchParty = null;
             lane = null;
-            lastResult = '';
             session = null;
         }
 
@@ -738,9 +857,9 @@
         for (let panel = bar; panel; panel = panel.GetParent()) ancestry.push(panel);
         const paused = hudClass(excluded);
         if (paused) {
+            deathNumber = 0;
             matchParty = null;
             lane = null;
-            lastResult = '';
             session = null;
             return status('Paused during ' + paused + '.', hideout.includes(paused) ? loaded + ' ' : '');
         }
@@ -771,7 +890,6 @@
         if (local.BHasClass('Disconnected')) {
             matchParty = null;
             lane = null;
-            lastResult = '';
             session = null;
             return status('Local player disconnected.');
         }
@@ -781,15 +899,15 @@
         observeParty(cards, local, elapsed);
         if (!local.BHasClass('Dead')) {
             if (session) {
-                lastResult = 'Last death / ' + sinceDeath(Date.now()) + ' / ' + (hudError || session.result || lastStatus);
-                log(lastResult);
+                finishFeedback('respawn');
+                log('Last death / ' + sinceDeath(Date.now()) + ' / ' + (hudError || session.result || lastStatus));
                 log('Local player respawned. Stopped spectating. Attempts ' + session.clicks +
                     '. Camera changes ' + session.changes + '.');
             }
             session = null;
             status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
         } else {
-            update(cards, local, partner);
+            update(cards, local, partner, elapsed);
         }
         observeMarkers(cards, local);
     }
@@ -798,9 +916,6 @@
         return root.IsValid() && root.__autoSpectate === instance;
     }
 
-    // The XML-only label stays amber if this script never gets to the poll.
-    let lastDisplay = '';
-    const startedAt = Date.now();
     function gameClock() {
         if (!bar) return '';
         try {
@@ -810,29 +925,6 @@
         } catch (_) {
             return '';
         }
-    }
-
-    function showCheck() {
-        const seconds = Math.floor((Date.now() - startedAt) / 1000);
-        const state = hudError ? hudError + ' Retrying.' : lastStatus;
-        const key = seconds + '/' + state + '/' + lastResult;
-        if (lastDisplay === key) return;
-        const box = root.FindChild('ASCheck');
-        if (!box) return;
-        const title = box.FindChild('ASCheckTitle');
-        const detail = box.FindChild('ASCheckDetail');
-        if (!title || !detail) return;
-        const clock = hudError ? '' : gameClock();
-        title.text = 'AUTO SPECTATE   /   ' + version.toUpperCase() + '   /   RUNNING   /   ' +
-            seconds + 's' + (clock ? '   /   ' + clock : '');
-        detail.text = state || 'Reading the top bar';
-        title.style.color = hudError ? '#FFCB7C' : '#86F2C4';
-        const result = box.FindChild('ASCheckResult');
-        if (result) {
-            result.text = lastResult;
-            result.style.visibility = lastResult ? 'visible' : 'collapse';
-        }
-        lastDisplay = key;
     }
 
     function pollDelay() {
@@ -855,9 +947,13 @@
     }
 
     let pollStartedAt;
+    let pollGap;
+    let scheduledMs = 0;
     function tick() {
         if (!active()) return;
+        const previous = pollStartedAt;
         pollStartedAt = Date.now();
+        pollGap = previous === undefined ? '-' : pollStartedAt - previous;
         pendingLogs = [];
         try {
             pollHud();
@@ -873,8 +969,9 @@
             pendingLogs = null;
             for (const message of messages) log(message);
         }
-        $.Schedule(pollDelay(), tick);
-        try { showCheck(); } catch (_) { /* The display cannot stop HUD polling. */ }
+        const delay = pollDelay();
+        scheduledMs = delay * 1000;
+        $.Schedule(delay, tick);
     }
 
     $.Schedule(0, tick);
