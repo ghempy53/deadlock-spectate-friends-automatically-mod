@@ -34,12 +34,13 @@ There is no `package.json` and there are no dependencies. Keep it that way.
 - **`lanePartner()`** sorts the six allied portraits by `actualxoffset` and pairs them 1–2, 3–4, 5–6. It locks the pair at 1:00, read from the `GameTime` label, and clears it at 10:00 and in `noLanes` modes. A missing clock delays a new choice for one poll.
 - **`update()`** keeps one `session` per death. Each poll it:
   - checks the previous target
-  - holds through short respawns (`shortRespawn()`: ≤3 s countdown, 4 s cap)
+  - drops dead targets even during short revives and rechecks eligibility before each click
+  - after a confirmed wipe, follows the first living return until unavailable or you switch
   - detects manual switches (`request.baseline`)
   - returns from an automatic fallback to the lane partner before 10:00, or to the match party from 10:00
   - clicks and confirms
 - **`observeParty()` and `observeMarkers()`** track allied party markers across deaths and reconnects in the current Standard match. A replacement card needs a matching name check and a unique matching hero. Never promote a teammate based on slot or display name alone.
-- **`choose()`** tries the lane partner first, with a 400 ms grace period for its button. Then living party members (current or remembered in Standard, current only in Street Brawl), then everyone else. It ranks by kills, then souls. A missing value skips that stat. A tie keeps the watched player or takes the leftmost.
+- **`choose()`** handles a first return before all normal priorities. Otherwise it tries the lane partner first, with a 400 ms grace period for its button. Then living party members (current or remembered in Standard, current only in Street Brawl), then everyone else. It ranks by kills, then souls. A missing value skips that stat. A Standard tie keeps the watched leader or takes the leftmost. Street Brawl skips souls and leaves ties alone unless a dead player is still on camera.
 - **Click.** `$.DispatchEvent('Activated', <card>.SpectatePlayerButtonPanel, 'mouse')`, at most 2 attempts per selection, at least 1 s apart. A target death can start a new selection. A click is confirmed by the `SpectatorTarget` class or by a single name match on the spectate bar.
 - **Diagnostics.** Use bounded F7 samples on the existing polls. Keep the Standard layout free of test panels.
 - **Game coupling.** Class names and panel IDs mirror GameTracking-Deadlock at revision `f01138fa…` ([development notes](docs/development.md#how-the-hud-works)). Compare Valve updates only on explicit request. Use the [playtest history](docs/history.md) before asking for another check.
@@ -47,7 +48,7 @@ There is no `package.json` and there are no dependencies. Keep it that way.
 ## Invariants
 
 - **Privacy.** F7 output must never contain player names, Steam IDs, panel text or exception messages. Log only fixed strings, portrait numbers, counts, parsed numbers, stage names and exception types from `failure()`'s allowlist. Every new log line needs a test asserting that names don't leak.
-- **Clicks.** Click only the chosen card's own button, because IDs repeat across portraits. Never move the cursor, open the scoreboard or send console commands.
+- **Clicks.** Click only a living ally’s own button. IDs repeat across portraits. The only exception is one request on the local portrait during a confirmed team wipe when the HUD shows another dead player. A return to a previously confirmed living choice after a dead camera signal is limited to one attempt. Never move the cursor, open the scoreboard or send console commands.
 - **Manual choices.** Respect manual camera choices. Never cycle through targets. Keep retries bounded.
 - **Bounded polling.** Keep every-frame polling (`pollDelay()` returning 0) in short, bounded windows.
 - **Stale panels.** Any panel read can throw. Optional reads go through `optionalFailure()`, which assumes an active `session`, so call them only inside `update()`.

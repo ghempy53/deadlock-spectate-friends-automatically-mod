@@ -8,11 +8,13 @@ When you die, Auto Spectate uses Deadlock’s own spectator controls to follow a
 
 - **Standard matches** favor your lane partner before 10:00. The mod pairs adjacent allied portraits and remembers the pair at 1:00.
 - **From 10:00 or when your lane partner is unavailable**, the mod picks a living party member. If several are alive, it compares their kills and breaks ties by souls. If none are available, it ranks the remaining teammates the same way.
-- **Street Brawl** prefers current party members and compares kills alone. A tie for the lead leaves the camera to you and Deadlock.
+- **Street Brawl** prefers current party members and compares kills alone. A tie leaves your camera alone unless it still shows a dead player.
 
 In Standard matches, teammates seen in your party keep priority for that match, even after a disconnect or party exit. The mod uses the in-game party marker. Steam friends who never appeared in your party count as regular teammates.
 
-With only one teammate alive, that teammate wins the selection regardless of score or party. Deadlock may briefly show another teammate first. The mod waits through short revives of up to three seconds when it can read the timer.
+The mod only picks living teammates. When the person you’re watching dies, it looks for someone alive right away, even during a short revive. Deadlock may briefly show another hero first.
+
+If your whole team dies, the mod tries to keep the camera on your own model until it sees the first teammate return. Deadlock controls whether it can show your model. The first teammate back takes priority over scores, lane and party.
 
 ## Install on Windows
 
@@ -26,6 +28,6 @@ To remove it, close Deadlock and move that VPK outside the game folders. Restore
 
 If the camera flashes to another hero, [the F7 guide](docs/testing.md#camera-behavior) shows how to compare the first view with the final target. You can play normally without opening the console.
 
-This test build writes extra camera details to F7. Filter for `[Auto Spectate]` and look for `Loaded. Diagnostics v17.` If you previously used Sandbox Check, move that copy outside the game folders. Only the standard download is needed.
+This test build writes extra camera details to F7. Filter for `[Auto Spectate]` and look for `Loaded. Diagnostics v18.` If you previously used Sandbox Check, move that copy outside the game folders. Only the standard download is needed.
 
 [Install help and testing](docs/testing.md) · [Playtest history](docs/history.md) · [Development and builds](docs/development.md)

@@ -2,7 +2,31 @@
 
 ## Current checkpoint
 
-**v17 diagnostic build · 20 December 2026.** The [Standard trace](testing.md#camera-behavior) records button readiness, poll gaps, the activation call, two independent HUD indicators and the first ordinary follow polls. The separate Sandbox Check package has been retired. Windows testing of this build is pending. There is no claim of a flicker fix.
+**v18 living teammates · 20 December 2026.** The requested rule removes the short revival hold. A full wipe permits one request on the local portrait if another dead player is still selected. The first living teammate observed takes priority on return. The native view, acceptance of local activation and any effect on flickering remain unverified on Windows.
+
+**Offline verification.** Standard `auto-spectate.vpk` is 55,760 bytes, SHA-256 `8ef7d6219b9ab9cede852cb16b4a7f2925edbb46120d3f55dd7950c1870f796a`. The rebuild matched byte for byte. Against v17 at `69f3570`, the script changed and the layout and both paths stayed the same. All 180 HUD tests passed on source and again on the decompiled script, plus ten install checks.
+
+An additional 8,100 simulated wipes covered early and late Standard play and Street Brawl at 150 offsets and 4, 8 and 16 ms frame intervals. The model varied the default camera, ignored local clicks, a blocked first return, local respawn and manual input. No activation targeted a dead ally. In 23 separate scenarios outside wipes, v18 matched each of v16 and v17 across 20,700 pairs per baseline, including 18,900 activation times and targets and 2,700 manual switches per comparison. These simulations control the timing and the HUD response.
+
+### Solo ranked · v17 · 20 December 2026
+
+The player confirmed v17 in F7 before clearing the console. Haze was local in slot 5. At 12:23 the scoreboard showed four local deaths and the camera on Pocket in slot 1. Pocket led the team with seven kills in that frame. This is consistent with a post-10:00 solo selection. The screenshot cannot establish the entry time, initial hero or why the camera moved.
+
+| Death | Settled hero | Visible transition |
+| --- | --- | --- |
+| 1 | Unknown | Missed |
+| 2 | Drifter | Flicker |
+| 3 | Pocket | Clean |
+| 4 | Pocket | Flicker |
+| 5 | Unknown | Missed |
+| 6 | Pocket | Clean |
+| 7 | Pocket | One flicker |
+
+Through death 7 there were three confirmed flickers, two clean transitions and two missed observations. Initial targets, exact times, party and availability at entry, manual input, activation counts and HUD feedback remain unknown without further evidence. Compare deaths 3 and 6 with 4 and 7 when the filtered trace is available.
+
+### v17 baseline
+
+**v17 diagnostic build · 20 December 2026.** The [Standard trace](testing.md#camera-behavior) records button readiness, poll gaps, the activation call, two independent HUD indicators and the first ordinary follow polls. The separate Sandbox Check package has been retired. The solo ranked observations above establish that flicker can still occur.
 
 **Offline verification.** `auto-spectate.vpk` is 50,986 bytes, SHA-256 `1b2a5bcfd7e8c38a96ffdb2d739377d429ed2b1d1d74f15c63faebc95e797aff`. The build reproduced exactly. The two paths and decompiled layout matched Standard v16 at `e5d0141`. The packaged script matched source. All 163 HUD tests passed on each, along with ten checker tests.
 

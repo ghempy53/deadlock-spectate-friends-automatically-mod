@@ -9,7 +9,7 @@ With the game closed, keep one copy across all loaded folders, including `game\c
 - For a [manual install](https://gamebanana.com/tuts/17942), use a configured addons folder and a free numbered filename. If you already use [Deadlock Mod Manager](https://docs.deadlockmods.app/using-mod-manager/library#add-local-mods), choose **Mods Library → Add Local Mod** and enable one version. Check for duplicates from a prior manual install.
 - To identify a renamed file, run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\pak92_dir.vpk'` in its folder, substituting the actual filename. Compare the **full** hash with the [checker’s list](../tools/Check-AutoSpectate.ps1). A matching hash identifies the file. Check startup separately.
 - If the file is unclear, review the optional [read-only Windows checker](../tools/Check-AutoSpectate.ps1). Choose **Copy raw file** and paste the complete block into PowerShell. Set the path at the top first for a different Steam library. It reads `gameinfo.gi`, numbered VPK indexes and relevant loose files in the two folders. The number is an example. The checker identifies Auto Spectate by its files and hash.
-- Look for `One verified Standard v17.` A retired Sandbox Check or older Standard package on an active path triggers `HOLD`. On `HOLD`, identify unknown files or overlaps before changing anything. A v2 top-bar package and a v3+ base HUD package can coexist without a path collision. `OVERLAP [Base HUD]` means multiple providers. A stylesheet alone cannot replace a layout. The [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58) is a community reference. File inspection cannot prove what the running game loaded.
+- Look for `One verified Standard v18.` A retired Sandbox Check or older Standard package on an active path triggers `HOLD`. On `HOLD`, identify unknown files or overlaps before changing anything. A v2 top-bar package and a v3+ base HUD package can coexist without a path collision. `OVERLAP [Base HUD]` means multiple providers. A stylesheet alone cannot replace a layout. The [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58) is a community reference. File inspection cannot prove what the running game loaded.
 
 ## Did the script start?
 
@@ -19,7 +19,9 @@ The current package has no test panel. If the version is missing, check the inst
 
 ## Camera behavior
 
-For the next Windows test, play a normal Standard match. If you notice a flash, note the death number, the first hero you saw and the hero the camera settled on. One example is enough. After the match, save the corresponding `[Auto Spectate]` lines from `Death` through `Local player respawned` or the end of the match. Leave out names and unrelated messages. A short clip of that same transition can show frames that F7 misses.
+For v18, if a full team wipe happens naturally while you’re dead, watch the transition from your own model to the first teammate back. Save the corresponding `[Auto Spectate]` lines through that switch or your respawn. If the camera stays on a dead teammate, note the hero and stop there. There is no need to force a wipe.
+
+For the v17 flicker investigation, if you notice a flash, note the death number, the first hero you saw and the hero the camera settled on. One example is enough. After the match, save the corresponding `[Auto Spectate]` lines from `Death` through `Local player respawned` or the end of the match. Leave out names and unrelated messages. A short clip of that same transition can show frames that F7 misses.
 
 If a party member reconnects naturally in a Standard match, check the first death after 10:00 with that ally alive. Leave the camera untouched until it settles. If the ally is the only available party member, look for `rule=remembered/only` when the party marker is gone or `rule=party/only` when it is still present. Either `already` or a single confirmed click can be correct. Stop there. There is no need to disconnect deliberately.
 
@@ -43,9 +45,13 @@ Times are relative to the first poll that detected the death unless indicated ot
 | `First click attempt`, `Before activation`, `Activating` | Count actual attempts and check the earlier watched portrait. A reported delay of 0 ms can still coincide with visible flicker. |
 | `Already watching` or `Confirmed` | The HUD showed that target. Only the latter follows a click on that portrait. Compare with what the camera actually showed. |
 | `Unconfirmed`, `Could not confirm`, `Activation failed`, `HUD read failed` | Separate missing feedback from a thrown activation or an unreadable panel. Keep the reported stage and error type. |
-| `Keeping watched teammate` or `Last death` | A watched countdown of 0–3 seconds can pause selection for at most four seconds. The summary measures from detected death to observed respawn, including an intervening replay when the session survives. |
+| `Team wipe` | All six allied portraits in Standard or four in Street Brawl showed death. Missing, hidden or disconnected players cannot establish a wipe. |
+| `wipe, self only` or `Wipe feedback` | The first line records one attempt to return to your model. The second records the observed indicators if the wipe lasts long enough. Only gameplay can confirm the view. |
+| `rule=first-return` or `Chose first return` | The first living teammate observed after a wipe wins even if a party member returns later. A living camera change takes precedence. |
+| `rule=resume-living` | A dead portrait reappeared after a confirmed living choice. The mod can request that same living choice once. A missing marker alone cannot trigger this. |
+| `Last death` | The summary measures from detected death to observed respawn, including an intervening replay when the session survives. |
 
-Before 10:00 the mod can return from an automatic fallback when the partner becomes available. From 10:00 an available party member can take over from an automatic non-party target. A manual choice stays in place. A score change alone leaves a confirmed choice in place. Standard matches skip an incomparable stat, then keep a tied leader on screen or use the leftmost tied portrait. Street Brawl skips the click for a tied lead or missing kill counts among multiple contenders. After a team wipe the mod waits for someone to return.
+Before 10:00 the mod can return from an automatic fallback when the partner becomes available. From 10:00 an available party member can take over from an automatic non-party target. A manual choice stays in place. A score change alone leaves a confirmed choice in place. Standard matches skip an incomparable stat, then keep a tied leader on screen or use the leftmost tied portrait. Street Brawl skips the click for a tied lead or missing kill counts among multiple contenders unless the HUD still shows a dead player. If several allies return on the same poll after a wipe, the mod keeps a living target already on screen or takes the leftmost eligible portrait.
 
 ### Reading one camera sample
 
