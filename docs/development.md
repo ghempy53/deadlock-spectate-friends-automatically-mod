@@ -6,7 +6,9 @@
 
 Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the root VPK to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next evidence for flicker** — One short original-speed clip paired with the death number and [F7 interval](testing.md#camera-behavior) can distinguish another hero briefly appearing first from the requested hero appearing, dropping out and returning. An existing capture is enough. The HUD tests measure requests and responses. Never infer the visible result from those timings. Keep the current entry rule unless a redundant action or earlier usable route is demonstrated.
+**Next evidence for flicker** — Compare the world view, hero model, top bar and spectating name in one original-speed clip paired with the death number and [F7 interval](testing.md#camera-behavior). An existing clip is enough. Replaying the packaged scripts matched all 93 mod lines from v18 deaths 3–6 even when both HUD indicators switched away and back between follow checks for 100 ms. Holding that change through the next check produced a logged switch. These injected timings show what F7 can miss. They do not measure a visible flash.
+
+**Separate follow risks** — A brief loss of the HUD, its core or the top bar can reset a manual choice and the retry limit. In simulation, preserving the same valid owner through the existing roster grace period reduced eight ignored requests to two. The v19 portrait safeguard also leaves pending requests and removed cards unprotected. Test these cases independently of entry. The three reported flashes showed one request each and no session restart.
 
 ## Steps to v1.0
 
