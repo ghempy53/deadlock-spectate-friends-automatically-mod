@@ -2,7 +2,40 @@
 
 ## Current checkpoint
 
-**v18 living teammates · 20 December 2026.** The requested rule removes the short revival hold. A full wipe permits one request on the local portrait if another dead player is still selected. The first living teammate observed takes priority on return. The native view, acceptance of local activation and any effect on flickering remain unverified on Windows.
+### Local v19 candidate · 28 December 2026
+
+A separate simulation exposed two unnecessary switches **after** confirmation. With a living party member in portrait 1, the HUD briefly hid that portrait while the camera stayed there. v18 requested 2 and then 1 again. It could also override a manual choice made during the gap. No such loss was logged in the ranked match below.
+
+v19 keeps the verified choice for one ordinary follow poll if only the portrait disappears. A different living camera wins immediately. A death, disconnect, removed card, explicit dead camera or a second consecutive hidden sample gets no further grace. Hidden cards remain ineligible for activation. A stale bar can still resemble a manual choice. Spectator entry, priority and polling are unchanged.
+
+- Across 450 simulations with an 8 ms hide at 150 offsets and 4, 8 and 16 ms frame intervals, 24 hides crossed a follow poll. v18 issued 48 extra requests. v19 issued none. These are deliberately constructed cases, not an estimate of how often the HUD hides a card on Windows.
+- Replaying the six initial HUD states below at the same 450 offsets and frame combinations produced identical targets and dispatch times on v16 (`e5d0141`), v18 (`fd96b25`) and v19. Each made 1,800 requests in 2,700 entries. A separate 180 cases varied the party return on death 5 with and without a preceding manual choice. All three versions agreed. The model supplies button availability and independent bar and marker feedback. It never observes rendered frames.
+- Standard `auto-spectate.vpk` is 58,482 bytes, SHA-256 `3c1c52bda94e05ee01d537d7fb2aedaa7ff76c71988b7a0a4617e1d7aebdf2ca`. The rebuild matched. Only the script changed inside the VPK. All 188 HUD tests passed on source and again on the decompiled script, plus ten install checks. Windows behavior is unverified.
+
+### Ranked with one party member · v18 · 28 December 2026
+
+F7 recorded six complete v18 deaths through respawn, revision 11368517. The installed file hash is unknown. The allied row was Lash (party and lane partner), Grey Talon (local), Warden, Rem, Rat King and Drifter. The screenshot at 19:40 shows Lash after death 4. It does not show the start of that transition.
+
+Times are the clock at death detection. The initial HUD column reports the portrait marker and spectate bar immediately before the action. Both agreed unless indicated. The last column is the player's independent report. Confidence is high in the logged choices and reported outcomes. The first visible hero and manual input were unreported. No separate camera changes were logged.
+
+| Death | Time | Living allies | Initial HUD | Expected and confirmed | Entry clicks | Bar / marker after click | Visible transition |
+| --- | --- | ---: | --- | --- | ---: | --- | --- |
+| 1 | 5:33 | 5 | Lash, bar collapsed | Lash, lane | 0 | Already selected | Missed |
+| 2 | 8:25 | 5 | Lash | Lash, lane | 0 | Already selected | Missed |
+| 3 | 14:51 | 5 | Rem | Lash, only party member | 1 | 86 / 98 ms | Flicker to Lash |
+| 4 | 19:15 | 5 | Warden | Lash, only party member | 1 | 106 / 116 ms | Flicker to Lash |
+| 5 | 23:30 | 4 | Grey Talon (self) | Drifter, 6 kills, Lash dead | 1 | 104 ms / later | Clean to Drifter |
+| 6 | 35:04 | 4 | Rem | Lash, only party member | 1 | 112 / 125 ms | Flicker to Lash |
+
+On death 5 a second request came **17.967 seconds later**, when Lash was alive again. That switch from Drifter to Lash matched the bar after 74 ms and the marker after 91 ms. Its visual outcome is unknown. All five requests in the match targeted living teammates and succeeded on the first attempt. The team never wiped.
+
+The last hidden-button samples before deaths 3, 4 and 6 were 20, 15 and 22 ms before readiness. The mod already requested the next frame. It dispatched on the first usable poll with 0–1 ms of work. Native camera pose logs also mention the initial hero and then Lash. The script buffers its messages, so log order alone cannot locate a rendered frame.
+
+The leading explanation is a brief view of Deadlock’s first living choice before the requested one appears. This happened with a single click even on an older build with the same lane pairing. v17 death 3 was clean despite a different initial living hero. Its 94 ms bar response was slower than the 86 ms on flickering v18 death 3. A request count or a time threshold cannot classify a visible flash. The pinned controls establish no safe earlier selection. Keep manual input and timing intact. A clip showing a switch back **after** the requested hero appears would point to a different failure.
+
+### v18 baseline
+
+**v18 living teammates · 20 December 2026.** The requested rule removes the short revival hold. A full wipe permits one request on the local portrait if another dead player is still selected. The first living teammate observed takes priority on return. The ranked match above confirmed that flickering persists. Acceptance of local activation during a wipe remains unverified.
 
 **Offline verification.** Standard `auto-spectate.vpk` is 57,498 bytes, SHA-256 `80286efbaffbe16e2234199e0fc6a30f4f636fe01d954d09aaca9e5f65336c72`. The rebuild matched byte for byte. Against v17 at `69f3570`, the script changed and the layout and both paths stayed the same. All 183 HUD tests passed on source and again on the decompiled script, plus ten install checks.
 

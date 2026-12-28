@@ -2527,6 +2527,61 @@ function rankedPartyMatch() {
     return g;
 }
 
+test('a confirmed camera survives a single hidden portrait sample without switching away and back', () => {
+    for (const source of ['marker', 'bar', 'neither']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '19:40';
+        g.die();
+        if (source !== 'marker') g.watch(null);
+        if (source === 'bar') spectateBar(g, 'Party');
+        for (let i = 0; i < 2; i++) {
+            g.row[1].visible = false;
+            g.advance(150);
+            g.row[1].visible = true;
+            g.advance(1500);
+        }
+        assert.deepEqual(g.commands, [1], source);
+    }
+});
+
+test('a new living camera wins even as the followed portrait disappears or stays hidden', () => {
+    for (const source of ['marker', 'bar']) for (const lag of [0, 150]) {
+        const g = rankedPartyMatch();
+        g.clock.text = '19:40';
+        g.die();
+        g.row[1].visible = false;
+        g.advance(lag);
+        if (source === 'marker') g.watch(g.row[3]);
+        else spectateBar(g, 'Third');
+        g.advance(300);
+        g.row[1].visible = true;
+        g.advance(2000);
+        assert.deepEqual(g.commands, [1], source + ' at ' + lag);
+        assert.match(g.messages.join('\n'), /Following that choice\. Portrait 3/);
+    }
+});
+
+test('visibility alone gets one follow poll, death and disconnect get none', () => {
+    for (const flag of ['Dead', 'PermaDeath', 'Disconnected', 'hidden', 'respawn', 'dead camera']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '19:40';
+        g.die();
+        g.row[1].visible = false;
+        if (flag === 'hidden' || flag === 'respawn') {
+            g.advance(150);
+            assert.deepEqual(g.commands, [1]);
+            if (flag === 'respawn') {
+                g.respawn();
+                assert.deepEqual(g.commands, [1]);
+                continue;
+            }
+        } else if (flag === 'dead camera') g.watch(g.cards[0]);
+        else g.row[1].classes.add(flag);
+        g.advance(150);
+        assert.deepEqual(g.commands, [1, 2], flag);
+    }
+});
+
 test('ranked priority changes from the lane to the lowest-scoring party member on the next death', () => {
     const g = rankedPartyMatch();
     g.clock.text = '9:59';
@@ -3212,6 +3267,26 @@ test('bouncing deaths cannot renew a party return budget or block a subsequent l
     assert.deepEqual(g.commands, [2, 1, 1, 3]);
 });
 
+test('one hidden fallback sample cannot renew an interrupted party return', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '16:00';
+    const member = g.row[1], fallback = g.row[2];
+    member.classes.add('Dead');
+    g.die();
+    g.confirm = false;
+    for (let i = 0; i < 6; i++) {
+        member.classes.delete('Dead');
+        g.advance(300);
+        member.classes.add('Dead');
+        g.advance(150);
+        fallback.visible = false;
+        g.advance(150);
+        fallback.visible = true;
+        g.advance(150);
+    }
+    assert.deepEqual(g.commands, [2, 1, 1]);
+});
+
 test('each dispatched party return can recover from its own late death marker exactly once', () => {
     for (const remembered of [false, true]) for (const flag of ['Dead', 'PermaDeath']) {
         const g = rankedPartyMatch();
@@ -3242,5 +3317,47 @@ test('each dispatched party return can recover from its own late death marker ex
         g.row[2].classes.add('Dead');
         g.advance();
         assert.deepEqual(g.commands, [2, 1, 2, 1, 2, 1], 'the old retry limit expires with its fallback');
+    }
+});
+
+test('v18 ranked entries act on the first ready poll and settle without retries', () => {
+    // D1–6 initial HUD signals only. These samples cannot tell which frames were drawn.
+    // D5 confirmed via the bar. No marker time was recorded before confirmation.
+    for (const [clock, state, marker, bar, target, barMs, markerMs] of [
+        ['5:33',  'LDLLLL', 1, null, 1],
+        ['8:25',  'LDLLLL', 1, 1, 1],
+        ['14:51', 'LDLLLL', 4, 4, 1, 86, 98],
+        ['19:15', 'LDLLLL', 3, 3, 1, 106, 116],
+        ['23:30', 'DDLLLL', 2, 2, 6, 104],
+        ['35:04', 'LDLLDL', 4, 4, 1, 112, 125]
+    ]) {
+        const g = match(['1', 'InParty'], ['3'], ['4'], ['5'], ['6']);
+        g.confirm = false;
+        const row = [null, g.cards[1], g.cards[0], ...g.cards.slice(2)];
+        new Panel(g.top, 'GameTime', 'Label').text = clock;
+        row.slice(1).forEach((card, i) => {
+            card.actualxoffset = i * 88;
+            if (state[i] === 'D') card.classes.add('Dead');
+        });
+        if (state[0] === 'D') ['0', '3', '2', '6'].forEach((kills, i) => scores(row[i + 3], kills, ''));
+        g.advance(3900);
+        assert.deepEqual(g.commands, [], clock);
+
+        g.watch(row[marker]);
+        const name = slot => row[slot].FindChildrenWithClassTraverse('PlayerName')[0].text;
+        const { spec, label } = spectateBar(g, bar ? name(bar) : '');
+        if (!bar) spec.actuallayoutheight = 0;
+        g.hud.classes.add('spec_mode');
+        g.advance(g.frameMs);
+        const expected = marker === target ? [] : [target];
+        assert.deepEqual(g.commands, expected, clock);
+        assert.ok(!row[target].BHasClass('Dead'), clock);
+
+        if (barMs) g.$.Schedule(barMs / 1000, () => { label.text = name(target); });
+        if (markerMs) g.$.Schedule(markerMs / 1000, () => g.watch(row[target]));
+        g.advance(1500);
+        assert.deepEqual(g.commands, expected, clock);
+        const outcome = expected.length ? 'Confirmed' : 'Already watching';
+        assert.ok(g.messages.some(m => m.includes(outcome + ' portrait ' + target + ' via ')), clock);
     }
 });

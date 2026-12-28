@@ -2,16 +2,16 @@
 
 ## Resume here
 
-**v18** drops the short revival hold, permits a local camera request only during a confirmed wipe and prioritizes the first living teammate back. Keep the v17 trace, normal priority rules, manual controls and poll schedule. The [completed solo ranked trace](history.md) showed three flickers on v17. Every request targeted a living teammate. The revised local v18 also drops a party member who dies during a pending switch. Both v16 Street Brawls are complete.
+**v19** protects an already confirmed camera through one brief loss of portrait visibility. This fixes a simulated double switch. It leaves the initial request unchanged. The [v18 ranked match](history.md) with a party member had three observed flashes on entry to Lash. Each used one first-poll request on a living teammate. No portrait loss was recorded. Both v16 Street Brawls are complete. The full-wipe local view remains unverified.
 
 Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the root VPK to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next live question** — During a natural v18 wipe, does Deadlock show the local model until the first living return? Compare the [F7 timeline](testing.md#camera-behavior) with the visible view. The v17 clean and flickering entries to Pocket each used one request on the first available poll. Keep timing unchanged unless a new observation establishes an earlier usable route or a redundant activation.
+**Next evidence for flicker** — One short original-speed clip paired with the death number and [F7 interval](testing.md#camera-behavior) can distinguish another hero briefly appearing first from the requested hero appearing, dropping out and returning. An existing capture is enough. The HUD tests measure requests and responses. Never infer the visible result from those timings. Keep the current entry rule unless a redundant action or earlier usable route is demonstrated.
 
 ## Steps to v1.0
 
 1. **Review the diagnostic build.** Keep the previous VPK outside the game folders for rollback. After the reviewed change merges, verify the main download matches the tested hash and install only `auto-spectate.vpk`.
-2. **Play one Standard match.** Follow the [camera check](testing.md#camera-behavior). Save the F7 lines before clearing the console. A clean entry is useful if no flicker occurs. Both v16 Street Brawls are complete. Leave reconnects, replays and revivals to normal play.
+2. **Review the Windows evidence.** The v18 ranked match and both v16 Street Brawls are complete. Use the [camera check](testing.md#camera-behavior) only for a new uncertainty. Leave wipes, reconnects and replays to normal play.
 3. **Decide from the evidence.** Compare the observed transition with the actual decision, first usable button, activation count and feedback. Reproduce a wrong or unnecessary switch before changing the code. If only a brief initial view remains and an earlier safe switch cannot be demonstrated, document that limitation.
 4. **Prepare the public build.** Once evidence collection is finished, reduce development logging, review tracked files and player instructions, and keep the public v1.0.0 label distinct from the internal diagnostic number. Preserve old hashes in the checker.
 5. **Verify the candidate.** Repeat the local checks below and compare the decompiled package against the last tested build. For changed executable or package content, check one normal Windows entry through respawn with the exact candidate. Stop if loading, selection or manual control regresses.
@@ -35,6 +35,8 @@ One session tracks a death. Death replay suspends it. A missing row or local mar
 `pollDelay()` normally waits 300 ms while idle and 150 ms during a death. Short frame checks cover spectator entry around 3–5 seconds, the 400 ms button window and pending confirmation for up to a second. Treat simulated frame timing as a model. The [community HUD lifecycle report](https://github.com/Hantu-Raya/Deadlock-mods-collection/blob/37754dee28d941ace51008c214e3cd10aa25ed30/observer_hud/docs/research/spike-injection.md#L1-L18) and [activation example](https://github.com/UnExploration/deadlock-ai-mod-kit/blob/7979fd937b268aeac51b7f9fbbb393cbfb81cfbe/docs/11-panorama-api.md#L63) are leads. Verify runtime effects separately.
 
 ### Living teammates and team wipes
+
+If a confirmed ally’s card is valid, connected and still present but hidden, check for a different living camera first. Without a new choice or explicit dead view, keep the previous selection and retry history for one ordinary follow poll. Never click a hidden card. Fall back on a second consecutive hidden sample. This does not apply during entry or while awaiting confirmation.
 
 Check the ally before each dispatch, including retries. A death cancels that choice even if a revive is imminent. The visible bar needs a unique name across the allied row, including dead portraits. If a dead camera signal replaces a confirmed living choice, allow one attempt to resume that same ally, respecting the one-second interval after the previous activation. A missing marker alone cannot trigger recovery. Switching between living allies cannot renew the recovery budget. A Street Brawl tie with a known dead view uses the leftmost available living leader. All other ordinary Brawl ties keep native control.
 

@@ -9,7 +9,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const version = 'v18';
+    const version = 'v19';
     const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
@@ -571,6 +571,7 @@
         if (card && verified) session.selfRequested = false;
         if (card && (!automatic || (session.request && session.request.partyFallback &&
             card !== session.request.partyFallback))) session.interrupted = null;
+        session.hiddenFollow = false;
         session.following = card;
         session.verified = verified;
         session.automatic = automatic;
@@ -735,6 +736,20 @@
             session.result = 'Party target died before confirmation. Resuming living fallback.';
             status(session.result);
         } else if (previous && !living.includes(previous) && !returning) {
+            // A hidden portrait alone can't tell us the camera moved. Check
+            // again on the next ordinary follow poll, unless the HUD already
+            // shows a different teammate or the current target is unavailable.
+            if (session.following && session.verified && cards.includes(previous) &&
+                previous.IsValid() && previous.visible === false && !dead(previous) &&
+                !previous.BHasClass('Disconnected') && !previous.BHasClass('LocalPlayer')) {
+                const view = { mode: hudClass(['spec_mode']) };
+                const changed = watchedCard(cards, living, view);
+                if (changed) return cameraChange(cards, changed, now);
+                if (!session.hiddenFollow && !showsDead(cards, view)) {
+                    session.hiddenFollow = true;
+                    return;
+                }
+            }
             session.interrupted = null;
             const reason = cards.indexOf(previous) < 0 ? 'left the team' :
                 previous.BHasClass('Disconnected') ? 'disconnected' :
@@ -743,6 +758,7 @@
             log('Previous target ' + reason + '. At +' + (now - session.startedAt) + 'ms.');
             follow(null);
         }
+        if (session.hiddenFollow) session.hiddenFollow = false;
         if (!living.length) return waitForReturn(cards, local, now);
 
         stage = 'watched portrait';

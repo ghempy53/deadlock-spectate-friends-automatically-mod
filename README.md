@@ -14,6 +14,8 @@ In Standard matches, teammates seen in your party keep priority for that match, 
 
 The mod only picks living teammates, even when you’re in a party. When the person you’re watching dies, it looks for someone alive right away, even during a short revive. Deadlock may briefly show another hero first.
 
+If a portrait briefly disappears while you’re already watching a teammate, the mod gives it one HUD check to return. You can still switch immediately.
+
 If your whole team dies, the mod tries to keep the camera on your own model until it sees the first teammate return. Deadlock controls whether it can show your model. The first teammate back takes priority over scores, lane and party.
 
 ## Install on Windows
@@ -28,6 +30,6 @@ To remove it, close Deadlock and move that VPK outside the game folders. Restore
 
 If the camera flashes to another hero, [the F7 guide](docs/testing.md#camera-behavior) shows how to compare the first view with the final target. You can play normally without opening the console.
 
-This test build writes extra camera details to F7. Filter for `[Auto Spectate]` and look for `Loaded. Diagnostics v18.` If you previously used Sandbox Check, move that copy outside the game folders. Only the standard download is needed.
+This test build writes extra camera details to F7. Filter for `[Auto Spectate]` and look for `Loaded. Diagnostics v19.` If you previously used Sandbox Check, move that copy outside the game folders. Only the standard download is needed.
 
 [Install help and testing](docs/testing.md) · [Playtest history](docs/history.md) · [Development and builds](docs/development.md)
