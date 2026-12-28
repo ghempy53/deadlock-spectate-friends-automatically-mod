@@ -43,7 +43,7 @@ There is no `package.json` and there are no dependencies. Keep it that way.
 - **`observeParty()` and `observeMarkers()`** track allied party markers across deaths and reconnects in the current Standard match. A replacement card needs a matching name check and a unique matching hero. Never promote a teammate based on slot or display name alone.
 - **`choose()`** handles a first return before all normal priorities. Otherwise it tries the lane partner first, with a 400 ms grace period for its button. Then living party members (current or remembered in Standard, current only in Street Brawl), then everyone else. It ranks by kills, then souls. A missing value skips that stat. A Standard tie keeps the watched leader or takes the leftmost. Street Brawl skips souls and leaves ties alone unless a dead player is still on camera.
 - **Click.** `$.DispatchEvent('Activated', <card>.SpectatePlayerButtonPanel, 'mouse')`, at most 2 attempts per selection, at least 1 s apart. A target death can start a new selection. A click is confirmed by the `SpectatorTarget` class or by a single name match on the spectate bar.
-- **Diagnostics.** Use bounded F7 samples on the existing polls. Keep the Standard layout free of test panels.
+- **Diagnostics.** Preserve the selection schedule. Three passive samples after the first confirmation can read the camera but never select a target. Bound output, discard stale observations and keep the Standard layout free of test panels.
 - **Game coupling.** Class names and panel IDs mirror GameTracking-Deadlock at revision `f01138fa…` ([development notes](docs/development.md#how-the-hud-works)). Compare Valve updates only on explicit request. Use the [playtest history](docs/history.md) before asking for another check.
 
 ## Invariants

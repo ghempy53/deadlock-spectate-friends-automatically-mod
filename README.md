@@ -14,7 +14,7 @@ In Standard matches, teammates seen in your party keep priority for that match, 
 
 The mod only picks living teammates, even when you’re in a party. When the person you’re watching dies, it looks for someone alive right away, even during a short revive. Deadlock may briefly show another hero first.
 
-If a portrait briefly disappears while you’re already watching a teammate, the mod gives it one HUD check to return. You can still switch immediately.
+If the HUD briefly disappears, the mod remembers your camera choice. A short portrait gap while a switch is underway also gives Deadlock time to finish the original request. You can still switch manually.
 
 If your whole team dies, the mod tries to keep the camera on your own model until it sees the first teammate return. Deadlock controls whether it can show your model. The first teammate back takes priority over scores, lane and party.
 

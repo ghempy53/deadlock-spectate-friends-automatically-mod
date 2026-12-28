@@ -19,6 +19,7 @@
     const streetBrawl = ['gStreetBrawl', 'gamemode_streetbrawl'];
     const entryWindowMs = 400;
     const rosterGraceMs = 500;
+    const followIntervalMs = 150;
     const noLanes = [...streetBrawl, 'gPVE', 'connectedToHeroTesting',
         'connectedToTutorial', 'GameStatePreGameWait'];
     const instance = {};
@@ -74,11 +75,11 @@
             // "friend" is the allied *side*. Only InParty means a party member.
             if (team.BHasClass('enemy')) continue;
             const row = team.FindChildTraverse('PlayersContainer');
-            if (!row) continue;
+            if (!row || !row.IsValid()) continue;
             const cards = row.Children().filter(p =>
                 (p.paneltype || p.type) === 'CitadelHudTopBarPlayer');
             const local = cards.find(p => p.BHasClass('LocalPlayer'));
-            if (local) return { cards, local };
+            if (local && local.IsValid()) return { cards, local };
             waiting = cards.length ? 'Waiting for the LocalPlayer marker.' : 'Waiting for player portraits.';
         }
         return { waiting };
@@ -436,17 +437,20 @@
     // Keep only slots and fixed states. Optional panel failures cannot veto a click.
     function cameraState(cards, living, view) {
         try {
+            // Independent samples have no selection snapshot to reuse.
+            const scan = !view || view.marked || !living.length;
+            if (!view) view = { mode: hudClass(['spec_mode']) };
             const marks = [];
             let row = '';
             for (let i = 0; i < cards.length; i++) {
                 const card = cards[i];
                 const live = living.includes(card);
                 row += live ? 'L' : dead(card) ? 'D' : 'X';
-                if ((!live || view.marked) && card.BHasClass('SpectatorTarget')) marks.push(i + 1);
+                if ((!live || scan) && card.BHasClass('SpectatorTarget')) marks.push(i + 1);
             }
             let label = view.unreadable ? '?' : '-';
             try {
-                const name = view.marked || !living.length ? barName(view) : view.name;
+                const name = scan ? barName(view) : view.name;
                 if (name && !view.unreadable) {
                     const matches = view.matches || cards.filter(card => nameOf(nameLabel(card)) === name);
                     label = matches.length === 1 ? cards.indexOf(matches[0]) + 1 :
@@ -468,11 +472,42 @@
         trace.feedback = null;
         log('Feedback click=' + session.clicks + ' end=' + outcome + ' polls=' + f.polls +
             ' firstPollMs=' + f.first + ' maxGapMs=' + f.maxGap +
-            ' firstMarkMs=' + f.marker + ' firstBarMs=' + f.bar);
+            ' firstMarkMs=' + f.marker + ' firstBarMs=' + f.bar + ' flushMs=' + f.flushMs);
     }
 
-    // A match can precede agreement of the two indicators. Observe the first
-    // three normal follow polls only. Never hold the camera or schedule a poll.
+    // Three read-only samples bridge the first gap after confirmation.
+    // Never run selection here. Flush their text with the next normal tick.
+    let earlyLogs;
+    function sampleFollow(tail) {
+        if (tail.cancelled || tail.polls || !session || session.trace.tail !== tail) return;
+        tail.cancelled = true; // A stale owner or failed read retires this batch.
+        try {
+            const now = Date.now();
+            if (!active() || now - tail.at >= followIntervalMs || session.following !== tail.card ||
+                currentBar() !== bar || bar.__autoSpectate) return;
+            for (let panel = bar; panel; panel = panel.GetParent()) ancestry.push(panel);
+            if (hudClass(excluded) || hudClass(['deathReplayActive'])) return;
+            const { cards, local } = readTeam();
+            if (local !== session.local || !local.BHasClass('Dead') || local.BHasClass('Disconnected') ||
+                !cards.includes(tail.card) || !tail.card.IsValid()) return;
+            cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
+            const { state } = cameraState(cards, cards.filter(livingAlly));
+            if (state === 'unreadable') return;
+            if (!earlyLogs) earlyLogs = [];
+            earlyLogs.push('Follow +' + (now - session.startedAt) + 'ms afterMatchMs=' + (now - tail.at) +
+                ' target=' + (cards.indexOf(tail.card) + 1) + ' ' + state + ' sample=early');
+            tail.cancelled = false;
+        } catch (_) { /* Optional reads must not affect the regular loop. */ }
+        finally { ancestry.length = 0; }
+    }
+
+    function scheduleSamples(tail) {
+        try {
+            for (const delay of [0.035, 0.075, 0.115]) $.Schedule(delay, () => sampleFollow(tail));
+        } catch (_) { tail.cancelled = true; }
+    }
+
+    // The three ordinary follow polls continue on their original schedule.
     function traceFollow(cards, living, view, now) {
         const tail = session.trace.tail;
         if (now - tail.at > 750) {
@@ -694,6 +729,41 @@
         return target && target.populated && !target.party;
     }
 
+    function traceGap(kind, state, now, since) {
+        if (!session.trace.gaps) return;
+        session.trace.gaps--;
+        log('Gap +' + (now - session.startedAt) + 'ms kind=' + kind + ' state=' + state +
+            (since === undefined ? '' : ' durationMs=' + (now - since)));
+    }
+
+    // An in-flight click can outlive a single portrait layout pass. Retain
+    // that exact card and its original retry deadline for at most one normal
+    // follow interval. No hidden or omitted card can receive a request.
+    function pendingGap(cards, local, living, now) {
+        const request = session.request;
+        const card = request.target;
+        const present = cards.includes(card);
+        try {
+            if (!card.IsValid() || dead(card) || card.BHasClass('Disconnected') ||
+                card.BHasClass('LocalPlayer') || card.GetParent() !== local.GetParent() ||
+                (present ? card.visible !== false : cards.length >= request.teamSize)) return false;
+        } catch (_) { return false; } // Detached cards can throw even after IsValid().
+        // The omitted player can still be a namesake on a stale bar.
+        const row = present ? cards : cards.concat(card);
+        const watched = watchedCard(row, living, { mode: hudClass(['spec_mode']) });
+        if (watched && (watched !== request.baseline || request.firstReturn || request.recovery)) {
+            cameraChange(row, watched, now);
+            return true;
+        }
+        if (request.gapAt === undefined) {
+            request.gapAt = now;
+            traceGap('pending', present ? 'hidden' : 'missing', now);
+        }
+        if (now - request.gapAt < followIntervalMs) return true;
+        traceGap('pending', 'expired', now, request.gapAt);
+        return false;
+    }
+
     function update(cards, local, partner, elapsed) {
         const now = Date.now();
         if (!session) {
@@ -702,7 +772,7 @@
             status('Local death detected.');
             session = { local, startedAt: now, recoverAt: 0, recovered: false,
                 following: null, request: null, result: '', warnings: {},
-                trace: { samples: 8, events: 8, entries: 4 }, clicks: 0, changes: 0 };
+                trace: { samples: 8, events: 8, entries: 4, gaps: 6 }, clicks: 0, changes: 0 };
         }
         // Count update polls even if this one ends in a timeout or a manual
         // change. A pause shows up as a gap, never as synthetic feedback.
@@ -721,6 +791,10 @@
         // Don't restart a pending return if the member's connection bounces
         // while the original fallback is still alive.
         const returning = session.request && living.includes(session.request.partyFallback);
+        if (session.request && session.request.gapAt !== undefined && living.includes(previous)) {
+            traceGap('pending', 'restored', now, session.request.gapAt);
+            delete session.request.gapAt;
+        }
         if (returning && !living.includes(previous) && cards.includes(previous) && dead(previous)) {
             const { target, partyFallback, attempts, nextAt, clicked } = session.request;
             const prior = (session.interrupted || []).filter(r => r.target !== target && cards.includes(r.target));
@@ -736,6 +810,7 @@
             session.result = 'Party target died before confirmation. Resuming living fallback.';
             status(session.result);
         } else if (previous && !living.includes(previous) && !returning) {
+            if (session.request && session.request.clicked && pendingGap(cards, local, living, now)) return;
             // A hidden portrait alone can't tell us the camera moved. Check
             // again on the next ordinary follow poll, unless the HUD already
             // shows a different teammate or the current target is unavailable.
@@ -746,12 +821,13 @@
                 const changed = watchedCard(cards, living, view);
                 if (changed) return cameraChange(cards, changed, now);
                 if (!session.hiddenFollow && !showsDead(cards, view)) {
+                    traceGap('follow', 'hidden', now);
                     session.hiddenFollow = true;
                     return;
                 }
             }
             session.interrupted = null;
-            const reason = cards.indexOf(previous) < 0 ? 'left the team' :
+            const reason = !cards.includes(previous) || !previous.IsValid() ? 'left the team' :
                 previous.BHasClass('Disconnected') ? 'disconnected' :
                 dead(previous) ? 'died' : 'became unavailable';
             session.recovered = false;
@@ -905,6 +981,7 @@
             !livingAlly(request.target)) return;
         request.attempts++;
         request.clicked = true;
+        request.teamSize = cards.length;
         // Dispatch before writing click diagnostics. The watched card is the
         // pre-click snapshot, even if the game switches synchronously.
         let failed;
@@ -942,6 +1019,19 @@
     }
 
     function missingPanel(name) {
+        // Reuse the roster deadline. Only the same live bar and local player
+        // may resume, and no requests run while the HUD is incomplete.
+        let valid = false;
+        try { valid = session && bar && bar.IsValid(); } catch (_) { /* Retire a stale owner. */ }
+        if (valid && (!session.rosterDeadline || pollStartedAt < session.rosterDeadline)) {
+            if (matchParty && !matchParty.missingAt) matchParty.missingAt = pollStartedAt;
+            if (session.hudGapAt === undefined) {
+                session.hudGapAt = pollStartedAt;
+                traceGap('hud', 'missing', pollStartedAt);
+            }
+            return pauseDeath('Waiting for ' + name + '.');
+        }
+        if (session && session.hudGapAt !== undefined) traceGap('hud', 'expired', pollStartedAt, session.hudGapAt);
         bar = null;
         matchParty = null;
         lane = null;
@@ -959,17 +1049,24 @@
         status(message);
     }
 
+    // Follow the stock path each time. A detached bar may still report valid.
+    function currentBar() {
+        const hud = root.FindChild('Hud');
+        if (!hud || !hud.IsValid()) return 'Hud';
+        const core = hud.Children().find(p => p.IsValid() && p.BHasClass('HudCore'));
+        if (!core) return 'HudCore';
+        try {
+            const current = core.FindChild('TopBar');
+            return current && current.IsValid() ? current : 'TopBar';
+        } catch (_) { return 'TopBar'; }
+    }
+
     function pollHud() {
         stage = 'top bar';
-        // Follow the short stock path each time. A detached panel can still
-        // be valid while the HUD has already installed its replacement.
-        const hud = root.FindChild('Hud');
-        if (!hud || !hud.IsValid()) return missingPanel('Hud');
-        const core = hud.Children().find(p => p.IsValid() && p.BHasClass('HudCore'));
-        if (!core) return missingPanel('HudCore');
-        const current = core.FindChild('TopBar');
-        if (!current || !current.IsValid()) return missingPanel('TopBar');
+        const current = currentBar();
+        if (typeof current === 'string') return missingPanel(current);
         if (bar !== current) {
+            if (session && session.hudGapAt !== undefined) traceGap('hud', 'replaced', pollStartedAt, session.hudGapAt);
             bar = current;
             matchParty = null;
             lane = null;
@@ -995,6 +1092,11 @@
             session = null;
             return status('Paused during ' + paused + '.', hideout.includes(paused) ? loaded + ' ' : '');
         }
+        if (session && session.rosterDeadline && Date.now() >= session.rosterDeadline) {
+            if (session.hudGapAt !== undefined) traceGap('hud', 'expired', pollStartedAt, session.hudGapAt);
+            session = null;
+            if (matchParty && matchParty.missingAt) matchParty = null;
+        }
         // A death replay only suspends this death. Preserve the original
         // start time, camera choice and any attempts already spent.
         if (hudClass(['deathReplayActive'])) {
@@ -1003,9 +1105,9 @@
         }
         stage = 'team portraits';
         const { cards, local, waiting } = readTeam();
-        if (session && session.rosterDeadline && Date.now() >= session.rosterDeadline) session = null;
         if (waiting) {
             if (matchParty && !matchParty.missingAt) matchParty.missingAt = pollStartedAt;
+            else if (matchParty && pollStartedAt - matchParty.missingAt >= rosterGraceMs) matchParty = null;
             return pauseDeath(waiting);
         }
         if (matchParty && matchParty.missingAt) {
@@ -1013,6 +1115,10 @@
             else matchParty.missingAt = 0;
         }
         stage = 'player state';
+        if (session && session.hudGapAt !== undefined) {
+            traceGap('hud', session.local === local ? 'restored' : 'replaced', pollStartedAt, session.hudGapAt);
+            delete session.hudGapAt;
+        }
         if (session && session.local !== local) session = null;
         if (session && session.resumeStatus) {
             lastStatus = session.resumeStatus;
@@ -1062,7 +1168,7 @@
     function pollDelay() {
         if (!session) return 0.3;
         const pending = session.request;
-        if (session.resumeStatus || !pending || hudError) return 0.15;
+        if (session.resumeStatus || !pending || hudError) return followIntervalMs / 1000;
 
         // Catch even a brief confirmation before a manual switch. Stop the
         // frame checks when follow() clears the request or its deadline passes.
@@ -1086,7 +1192,8 @@
         const previous = pollStartedAt;
         pollStartedAt = Date.now();
         pollGap = previous === undefined ? '-' : pollStartedAt - previous;
-        pendingLogs = [];
+        pendingLogs = earlyLogs || [];
+        earlyLogs = null;
         try {
             pollHud();
             if (hudError) log('HUD polling recovered.');
@@ -1099,11 +1206,20 @@
             ancestry.length = 0;
             const messages = pendingLogs;
             pendingLogs = null;
+            const feedback = session && session.trace.feedback;
+            const measure = feedback && feedback.polls === 0 && feedback.flushMs === undefined;
+            const start = measure && Date.now();
             for (const message of messages) log(message);
+            if (measure) feedback.flushMs = Date.now() - start;
         }
         const delay = pollDelay();
         scheduledMs = delay * 1000;
         $.Schedule(delay, tick);
+        // Queue optional work last. A failed probe cannot cancel the main loop.
+        if (session && session.trace.tail && !session.trace.sampled) {
+            session.trace.sampled = true;
+            scheduleSamples(session.trace.tail);
+        }
     }
 
     $.Schedule(0, tick);

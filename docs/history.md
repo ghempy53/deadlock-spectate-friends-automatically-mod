@@ -2,7 +2,17 @@
 
 ## Current checkpoint
 
-### Local v19 candidate · 28 December 2026
+### v19 HUD recovery and camera diagnostics · 28 December 2026
+
+The updated Standard package is 64,855 bytes, SHA-256 `d52f67694d47ad1d0018edb139e22ec7e1e3112a943a5a96d64f7d1833245ff0`. The checker distinguishes it from the earlier local v19 below. The rebuild matched byte for byte. Compared with v18 at `fd96b25`, only the script changed inside the two-file archive. All 207 HUD tests passed on source and on the decompiled package, along with ten installation checks. Windows validation is pending.
+
+**HUD recovery.** In simulation, six brief top bar outages caused eight requests for an ignored click and could erase a manual choice. With the same valid bar and local player, v19 preserves the choice and limits that case to two attempts. A different owner, expiry, disconnect or respawn cannot resume the old request.
+
+**Pending selection.** An 8 ms gap during a pending click could request another hero before feedback arrived. Tests used 35 start offsets across 4, 8 and 16 ms frame intervals. At each offset a one-frame hide, an 8 or 40 ms hide and a brief omission from the same row each caused a second request in the earlier build. The revised package made one request in all 140 cases. A separate 35 manual changes survived. Prolonged loss, death and disconnect still allowed fallback. The six ranked entry scenarios below retained the same targets and dispatch times as v16 and v18 across 2,700 simulations.
+
+**F7 limits.** The earlier trace could miss both indicators switching away for 100 ms between confirmation and the first ordinary follow poll. The new passive samples detected an injected reversal between 20 and 100 ms. Selection still yielded to a persistent living camera change on the normal follow poll. The earlier ranked flashes had no logged retry, target loss or session restart. The new fixes address separate reproducible switches. The first visible frame and the effect on those flashes remain unknown.
+
+### Earlier local v19 candidate · 28 December 2026
 
 A separate simulation exposed two unnecessary switches **after** confirmation. With a living party member in portrait 1, the HUD briefly hid that portrait while the camera stayed there. v18 requested 2 and then 1 again. It could also override a manual choice made during the gap. No such loss was logged in the ranked match below.
 

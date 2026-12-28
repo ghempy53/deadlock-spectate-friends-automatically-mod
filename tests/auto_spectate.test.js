@@ -2962,7 +2962,7 @@ test('passive follow samples stop after three ordinary polls and keep manual con
     label.text = 'secret\n[Auto Spectate] spoof';
     g.watch(g.row[5]);
     g.advance(2000);
-    const follow = g.messages.filter(m => m.includes('Follow +'));
+    const follow = g.messages.filter(m => m.includes('Follow +') && !m.includes('sample=early'));
     assert.equal(follow.length, 3);
     assert.match(follow[0], /afterMatchMs=150 .*marks=1 bar=2/);
     assert.match(follow[1], /afterMatchMs=300 .*barState=collapsed/);
@@ -3317,6 +3317,315 @@ test('each dispatched party return can recover from its own late death marker ex
         g.row[2].classes.add('Dead');
         g.advance();
         assert.deepEqual(g.commands, [2, 1, 2, 1, 2, 1], 'the old retry limit expires with its fallback');
+    }
+});
+
+test('brief gaps above the roster preserve a manual choice on the same bar', () => {
+    for (const parent of ['root', 'hud', 'core']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '19:40';
+        g.die();
+        g.watch(g.row[3]);
+        g.advance(300);
+        const children = g[parent].children;
+        g[parent].children = [];
+        g.advance(150);
+        g[parent].children = children;
+        g.advance(1500);
+        assert.deepEqual(g.commands, [1], parent);
+        assert.ok(g.row[3].BHasClass('SpectatorTarget'));
+        assert.equal(g.messages.filter(m => m.includes('Local death detected')).length, 1);
+        assert.match(g.messages.join('\n'), /Gap .*kind=hud state=restored durationMs=150/);
+    }
+});
+
+test('repeated top bar gaps cannot renew an ignored camera request', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '19:40';
+    g.confirm = false;
+    g.die();
+    for (let i = 0; i < 6; i++) {
+        g.core.children = [];
+        g.advance(150);
+        g.core.children = [g.top];
+        g.advance(500);
+    }
+    g.advance(3000);
+    assert.deepEqual(g.commands, [1, 1]);
+    assert.equal(g.messages.filter(m => m.includes('Local death detected')).length, 1);
+    assert.equal(g.messages.filter(m => m.includes('Gap +')).length, 6);
+    assert.doesNotMatch(g.messages.filter(m => m.includes('Gap +')).join('\n'), /Party|Leader|Third|Fourth|Partner/);
+});
+
+test('a top bar gap cannot carry a choice past expiry, changed owners or an unavailable player', () => {
+    for (const change of ['expiry', 'bar', 'local', 'respawn', 'disconnect', 'ally disconnect']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '19:40';
+        g.die();
+        g.watch(g.row[3]);
+        g.advance(300);
+        g.core.children = [];
+        g.advance(change === 'expiry' ? 1000 : 150);
+        assert.deepEqual(g.commands, [1], change);
+        if (change === 'bar') {
+            const top = new Panel(g.core, 'TopBar', 'CitadelHudTopBar');
+            top.children = g.top.children.splice(0);
+            top.children.forEach(p => { p.parent = top; });
+        } else g.core.children = [g.top];
+        if (change === 'local') {
+            g.cards[0].classes.delete('LocalPlayer');
+            g.row[4].classes.add('LocalPlayer');
+            g.row[4].classes.add('Dead');
+        }
+        if (change === 'respawn') g.respawn();
+        if (change === 'disconnect') g.cards[0].classes.add('Disconnected');
+        if (change === 'ally disconnect') g.row[3].classes.add('Disconnected');
+        g.advance(1500);
+        const stopped = change === 'respawn' || change === 'disconnect';
+        assert.deepEqual(g.commands, stopped ? [1] : [1, 1], change);
+    }
+});
+
+for (const outcome of ['confirmed', 'manual', 'respawn', 'ignored', 'lost', 'Dead', 'PermaDeath', 'Disconnected']) {
+    test('pending party click during a portrait gap — ' + outcome, () => {
+        for (const hidden of [true, false]) for (const gap of [8, 40]) {
+            const g = rankedPartyMatch();
+            g.clock.text = '19:40';
+            g.frameMs = 4;
+            g.confirm = false;
+            g.cards[0].classes.add('Dead');
+            g.advance(3900);
+            g.watch(g.row[3]);
+            g.hud.classes.add('spec_mode');
+            g.advance(g.frameMs);
+            assert.deepEqual(g.commands, [1]);
+
+            const member = g.row[1], row = member.GetParent(), cards = row.children;
+            if (hidden) member.visible = false;
+            else row.children = cards.filter(card => card !== member); // Same valid parent.
+            g.advance(g.frameMs);
+            assert.deepEqual(g.commands, [1], hidden ? 'hidden member' : 'missing member');
+            if (outcome === 'manual') g.watch(g.row[4]);
+            if (outcome === 'respawn') g.cards[0].classes.delete('Dead');
+            if (['lost', 'Dead', 'PermaDeath', 'Disconnected'].includes(outcome)) {
+                if (outcome !== 'lost') member.classes.add(outcome);
+                g.confirm = true;
+                g.advance(outcome === 'lost' ? 1500 : g.frameMs);
+                // Omitting a card renumbers the remaining portraits.
+                assert.equal(g.activations.length, 2);
+                assert.equal(g.activations[1][1].GetParent(), g.row[2]);
+                continue;
+            }
+            g.advance(gap - g.frameMs);
+            member.visible = true;
+            row.children = cards;
+            if (outcome === 'confirmed') g.$.Schedule((104 - gap) / 1000, () => g.watch(member));
+            g.advance(992 - gap); // No retry before the original one-second deadline.
+            assert.deepEqual(g.commands, [1]);
+            if (outcome === 'ignored') {
+                g.advance(8);
+                assert.deepEqual(g.commands, [1, 1], 'original retry deadline');
+            }
+            g.advance(2500);
+            assert.deepEqual(g.commands, outcome === 'ignored' ? [1, 1] : [1]);
+            if (outcome === 'confirmed') {
+                const lines = g.messages.join('\n');
+                assert.match(lines, /Confirmed portrait 1/);
+                assert.match(lines, /Gap .*kind=pending state=restored durationMs=(8|40)/);
+                assert.doesNotMatch(g.messages.filter(m => m.includes('Gap +')).join('\n'), /Party|Leader|Third|Fourth|Partner/);
+            }
+            if (outcome === 'manual') assert.match(g.messages.join('\n'), /Following that choice/);
+        }
+    });
+}
+
+test('a prolonged roster loss cannot pass stale party memory into replay', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '19:40';
+    g.advance(800);
+    g.row[1].classes.delete('InParty');
+    g.cards[0].classes.delete('LocalPlayer');
+    g.advance(1200);
+    g.cards[0].classes.add('LocalPlayer');
+    g.hud.classes.add('deathReplayActive');
+    g.advance(1200);
+    g.hud.classes.delete('deathReplayActive');
+    g.die();
+    assert.deepEqual(g.commands, [2]);
+});
+
+test('a throwing top bar cannot extend a pending request indefinitely', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '19:40';
+    g.die();
+    g.watch(g.row[3]);
+    g.advance(300);
+    g.top.IsValid = () => { throw new Error('private_reattach'); };
+    g.advance(1200);
+    g.top.IsValid = () => true;
+    g.advance(1200);
+    assert.deepEqual(g.commands, [1, 1]);
+    assert.doesNotMatch(g.messages.join('\n'), /private_reattach/);
+});
+
+test('a stale HUD owner or detached portrait cannot resume an old request', () => {
+    for (const which of ['bar', 'local', 'row', 'portrait']) {
+        const g = rankedPartyMatch();
+        g.clock.text = '19:40';
+        g.confirm = false;
+        g.die();
+        const row = g.cards[0].GetParent();
+        const stale = () => { throw new Error('private_stale'); };
+        if (which === 'portrait') {
+            row.children = row.children.filter(p => p !== g.row[1]);
+            g.row[1].GetParent = stale;
+            g.advance(150);
+            assert.equal(g.activations[1][1].GetParent(), g.row[2]);
+        } else {
+            g.core.children = [];
+            if (which === 'bar') g.top.IsValid = stale;
+            g.advance(150);
+            g.top.IsValid = () => true;
+            if (which === 'local') g.cards[0].IsValid = () => false;
+            if (which === 'row') row.IsValid = () => false;
+            g.core.children = [g.top];
+            g.advance(1500);
+            if (which === 'bar') assert.equal(g.messages.filter(m => m.includes('Local death detected')).length, 2);
+            else assert.deepEqual(g.commands, [1]);
+        }
+        assert.doesNotMatch(g.messages.join('\n'), /private_stale|HUD read failed/);
+    }
+});
+
+test('a missing requested portrait still counts when checking the bar for namesakes', () => {
+    const g = rankedPartyMatch();
+    g.clock.text = '19:40';
+    g.confirm = false;
+    g.row[4].FindChildrenWithClassTraverse('PlayerName')[0].text = 'Party';
+    g.cards[0].classes.add('Dead');
+    g.advance(3900);
+    g.watch(g.row[3]);
+    g.hud.classes.add('spec_mode');
+    g.advance(10);
+    g.watch(null);
+    spectateBar(g, 'Party');
+    const row = g.row[1].GetParent(), all = row.children;
+    row.children = all.filter(p => p !== g.row[1]);
+    g.advance(40);
+    row.children = all;
+    g.advance(2500);
+    assert.deepEqual(g.commands, [1, 1]);
+    assert.doesNotMatch(g.messages.join('\n'), /Following that choice/);
+});
+
+test('F7 samples short reversals without steering or advancing the next normal follow poll', () => {
+    for (const held of [false, true]) {
+        const g = rankedEntry(4, [1, 2, 5]);
+        g.confirm = false;
+        const { label } = spectateBar(g, 'private_B');
+        g.watch(g.row[2]);
+        g.hud.classes.add('spec_mode');
+        g.advance(8);
+        label.text = 'private_A';
+        g.watch(g.row[1]);
+        g.advance(8); // First confirmation.
+        g.advance(20);
+        g.watch(g.row[5]);
+        label.text = 'private_D';
+        g.advance(80);
+        if (!held) {
+            label.text = 'private_A';
+            g.watch(g.row[1]);
+        }
+        g.advance(40); // Still before the ordinary follow poll, even with frame rounding.
+        assert.doesNotMatch(g.messages.join('\n'), /Following that choice/);
+        g.advance(10);
+        g.advance(2000);
+        const lines = g.messages.join('\n');
+        assert.match(lines, /afterMatchMs=35 .*marks=5 bar=5 .*sample=early/);
+        assert.match(lines, /afterMatchMs=75 .*marks=5 bar=5 .*sample=early/);
+        assert.match(lines, held ? /afterMatchMs=115 .*marks=5 bar=5/ : /afterMatchMs=115 .*marks=1 bar=1/);
+        assert.match(lines, /afterMatchMs=150 /);
+        assert.equal(g.messages.filter(m => m.includes('sample=early')).length, 3);
+        assert.equal(lines.includes('Following that choice'), held);
+        assert.deepEqual(g.commands, [1]);
+        assert.doesNotMatch(lines, /private_|HUD read failed/);
+    }
+});
+
+test('early samples retire on stale HUD state or an optional failure without stopping the normal loop', () => {
+    for (const state of ['bar', 'local', 'respawn', 'replay', 'reload', 'read', 'schedule', 'invalid', 'marker']) {
+        const g = rankedEntry(4, [1, 2, 5]);
+        const children = g.core.children;
+        const schedule = g.$.Schedule;
+        if (state === 'schedule') g.$.Schedule = (delay, fn) => {
+            if (delay === 0.035) throw new Error('private_scheduler');
+            return schedule(delay, fn);
+        };
+        g.watch(g.row[1]);
+        g.hud.classes.add('spec_mode');
+        g.advance(8);
+        if (state === 'bar') g.core.children = [match(['Other']).top];
+        if (state === 'local') g.cards[0].classes.delete('LocalPlayer');
+        if (state === 'respawn') g.cards[0].classes.delete('Dead');
+        if (state === 'replay') g.hud.classes.add('deathReplayActive');
+        if (state === 'reload') g.reload();
+        const find = g.top.FindChild;
+        if (state === 'read') g.top.FindChild = () => { throw new Error('private_panel'); };
+        if (state === 'invalid') g.row[1].IsValid = () => false;
+        const has = g.row[1].BHasClass;
+        if (state === 'marker') g.row[1].BHasClass = function (key) {
+            if (key === 'SpectatorTarget') throw new Error('private_marker');
+            return has.call(this, key);
+        };
+        g.advance(50);
+        g.top.FindChild = find;
+        g.row[1].IsValid = () => true;
+        g.row[1].BHasClass = has;
+        g.core.children = children;
+        g.cards[0].classes.add('LocalPlayer');
+        g.cards[0].classes.add('Dead');
+        g.hud.classes.delete('deathReplayActive');
+        g.advance(1500);
+        g.respawn();
+        assert.doesNotMatch(g.messages.join('\n'), /private_|HUD read failed/);
+        assert.ok(g.messages.some(m => m.includes('Local player respawned')), state);
+        if (state !== 'reload') assert.equal(g.messages.some(m => m.includes('sample=early')), false, state);
+        else assert.ok(g.messages.filter(m => m.includes('sample=early')).length <= 3);
+        assert.deepEqual(g.commands, []);
+    }
+});
+
+test('F7 separates console flush time from activation and feedback', () => {
+    const g = rankedEntry(4, [1, 2, 5]);
+    const msg = g.$.Msg;
+    g.$.Msg = line => {
+        msg(line);
+        if (line.includes('Dispatch +')) g.advance(7);
+    };
+    g.hud.classes.add('spec_mode');
+    g.advance(1800);
+    const text = g.messages.join('\n');
+    assert.match(text, /Dispatch .*callMs=0/);
+    assert.match(text, /Feedback click=1 end=match .*flushMs=7/);
+    assert.deepEqual(g.commands, [1]);
+});
+
+test('entering replay suspends a short HUD gap but cannot renew an expired one', () => {
+    for (const gap of [150, 600]) {
+        const g = rankedPartyMatch();
+        g.clock.text = '19:40';
+        g.die();
+        g.watch(g.row[3]);
+        g.advance(300);
+        g.core.children = [];
+        g.advance(gap);
+        g.core.children = [g.top];
+        g.hud.classes.add('deathReplayActive');
+        g.advance(2000);
+        g.hud.classes.delete('deathReplayActive');
+        g.advance(1200);
+        assert.deepEqual(g.commands, gap === 150 ? [1] : [1, 1]);
     }
 });
 

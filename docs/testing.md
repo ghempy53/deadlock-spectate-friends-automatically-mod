@@ -19,7 +19,7 @@ The current package has no test panel. If the version is missing, check the inst
 
 ## Camera behavior
 
-For an entry flash, use one short original-speed clip from death through the settled view if available. Pair it with the death number and the corresponding `[Auto Spectate]` lines. Look for whether another hero appears first or the chosen hero appears twice with another view in between. Stop after one example. A scoreboard after the switch can identify the final hero only.
+For v19, observe one normal death. Note the death number, the first hero you see, the settled hero and whether the view switches back after settling. Save the full `[Auto Spectate]` lines from `Death` through `Local player respawned` before clearing F7. Include a short original-speed clip if one is available. One example is enough, even if clean.
 
 If a full team wipe happens naturally while you’re dead, watch the transition from your own model to the first teammate back. Save the corresponding `[Auto Spectate]` lines through that switch or your respawn. If the camera stays on a dead teammate, note the hero and stop there. There is no need to force a wipe.
 
@@ -40,8 +40,9 @@ Times are relative to the first poll that detected the death unless indicated ot
 | `Entry` | Compare the actual start-to-start gap (`pollGapMs`) with the requested delay (`scheduledMs`, zero for next frame). `lastWait` gives the prior portrait, reason and milliseconds since that observation. `rankAgeMs` is the age of the selection in this poll. |
 | `contenders` | Each item gives the slot and group, then kills and souls. For example, `5p/16/39000,6p/6/-` means two party members. `p` is current party, `r` remembered party and `t` team. A dash is unread or unused. `Brawl skip` records the first tie or incomplete comparison. |
 | `Dispatch` | Poll work measures time from poll start to the call. `callMs` measures the synchronous activation call. The game can update the HUD later. |
-| `Feedback` | For each of the first four clicks, check how tracking ended, the number of update polls, first poll delay and largest gap. `firstMarkMs` and `firstBarMs` measure the first sampled match for each indicator after dispatch. Compare with `before` since either indicator could already have matched. A dash means no match observed within the sample. |
-| `Follow` | First observation and changes on up to three ordinary polls within 750 ms of a match or `already`. Compare the two indicators again. These samples cannot trigger a click. |
+| `Feedback` | For each of the first four clicks, check how tracking ended, the number of update polls, first poll delay and largest gap. `firstMarkMs` and `firstBarMs` measure the first sampled match for each indicator after dispatch. Compare with `before` since either indicator could already have matched. `flushMs` measures the time spent writing buffered messages at the end of the dispatch poll. A dash means no match observed within the sample. |
+| `Follow` | `sample=early` identifies three read-only checks requested at 35, 75 and 115 ms after the first confirmation or already-selected target. `afterMatchMs` is the actual offset. These lines print on the next normal poll. A stale HUD can stop them early. Ordinary follow lines still report the first and changed states on up to three polls. |
+| `Gap` | `kind=hud` identifies a missing parent panel. `pending` and `follow` refer to a portrait before or after confirmation. Check for recovery, expiry or replacement. `durationMs` is measured from the first missing sample. Up to six lines per death. |
 | `First click attempt`, `Before activation`, `Activating` | Count actual attempts and check the earlier watched portrait. A reported delay of 0 ms can still coincide with visible flicker. |
 | `Already watching` or `Confirmed` | The HUD showed that target. Only the latter follows a click on that portrait. Compare with what the camera actually showed. |
 | `Unconfirmed`, `Could not confirm`, `Activation failed`, `HUD read failed` | Separate missing feedback from a thrown activation or an unreadable panel. Keep the reported stage and error type. |
