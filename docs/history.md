@@ -2,9 +2,54 @@
 
 ## Current checkpoint
 
+### v20 local camera diagnostics · 29 December 2026
+
+In a simulated full wipe, an exception reading either `player_selected` or `wants_scoreboard` could erase a valid observation of another dead hero on v19. The local request was skipped. v20 separates the camera signals from the optional flags and skips formatting while waiting for wipe feedback. Tests cover both failures with a marker, a bar, conflicting evidence on self and an unknown camera, followed by the first living return. No Windows occurrence is established. This does not explain the ranked entry flashes.
+
+Local Standard v20 is 65,431 bytes, SHA-256 `dd48a8a7fb1c239e76db2aed42a5a11bab74e83bc8cb2b0ca89b504aaae4630b`. The rebuild matched byte for byte. Only the script changed inside the archive versus `815fa13`. All 208 tests passed on source and again on the decompiled script, plus ten installation checks. Windows gameplay remains untested on v20.
+
+### Solo ranked · v19 · 28 December 2026 (local)
+
+All nine death intervals identified v19 and ended on local respawn. Gameplay build 10932, revision 11368517. The installed hash is unknown. The opening scoreboard showed Doorman, Haze (local), Billy, Warden, Deadman Danny and Yamato. F7 locked slots 2 and 1 as lane partners. Times are the clock at death detection. The initial HUD column uses the marker and spectate bar immediately before a request or at the already-selected check. The player reported only the first two transitions. Manual input is unknown.
+
+| Death | Time | Living allies | Initial HUD | Selection and reason | Entry requests | Player report |
+| --- | --- | ---: | --- | --- | ---: | --- |
+| 1 | 2:23 | 5 | Doorman, bar collapsed | Doorman, lane | 0 | Doorman, clean |
+| 2 | 4:08 | 4 | Doorman | Doorman, lane | 0 | Doorman, clean |
+| 3 | 9:03 | 3 | Haze | Doorman, lane | 1 | Unknown |
+| 4 | 10:00 | 5 | Haze | Deadman Danny, 3 kills | 1 | Unknown |
+| 5 | 11:58 | 5 | Yamato | Deadman Danny, 3 kills | 1 | Unknown |
+| 6 | 14:11 | 5 | Billy | Deadman Danny, 4 kills | 1 | Unknown |
+| 7 | 16:07 | 5 | Haze | Deadman Danny, 4 kills | 1 | Unknown |
+| 8 | 18:25 | 5 | Haze | Deadman Danny, 4 kills | 1 | Unknown |
+| 9 | 19:10 | 4 | Billy | Deadman Danny, 4 kills | 1 | Unknown |
+
+**Death 6.** At +20.319 seconds Danny died, 16.611 seconds after dispatch. Yamato led the four remaining living allies with two kills. The second request selected her and matched the bar after 79 ms. This was a new selection after target loss.
+
+**Camera evidence.** All eight requests confirmed on the first attempt in 79–104 ms. All 27 early samples showed both indicators on the selected target. No retries, HUD gaps, wipes or mod errors were logged. The different living targets before entry on deaths 5, 6 and 9 resemble earlier flashes. Without visual reports the log cannot establish whether any were visible.
+
+### Solo Street Brawl · v19 · 28 December 2026 (local)
+
+F7 identified v19 on four deaths. Gameplay build 10932, revision 11368517. The installed hash is unknown. The scoreboard establishes portrait order only — Infernus, Silver, Grey Talon (local), Lash. Use F7 for availability at selection. The player reported the visible outcomes independently. No party priority appeared. The first three intervals ended on local respawn, the fourth at postgame.
+
+| Death | Player report | F7 evidence |
+| --- | --- | --- |
+| 1 | Silver, clean entry | Infernus and Silver alive. Silver led 2–1 and was already selected. No entry click. At +13.551 s Silver died. One request to sole survivor Infernus matched the bar after 94 ms. The visual handoff was unreported. |
+| 2 | Lash, clean entry, extensive manual switching | All three alive. Infernus and Silver tied at four kills each, Lash had three. The tie left control to the game. Zero requests, nine observed changes. Six have individual details. The final manual target is unknown. |
+| 3 | Lash → Infernus, one flicker, stayed on Infernus | Both alive. Infernus led 4–3. One entry request, no retry. Both indicators stayed on Infernus in every recorded follow sample. |
+| 4 | Self in spawn, clean, game ended | Only Lash alive at detection. He died while waiting for spectator mode. Wipe detected at +1.829 s. No activation on Lash or self before postgame. No first return observed. |
+
+**Death 3.** Both indicators showed Lash when the button first appeared ready at +3.724 s from detection. It was hidden 18 ms earlier with the next frame already requested. The click shared the first spectator signal poll. The bar named Infernus after 102 ms while living Lash remained marked. The marker matched at 113 ms. Both still matched 34, 77, 114 and 150 ms after confirmation. The client logged Lash then Infernus camera poses. No gap, reversal, retry or mod error was logged. This supports an initial handoff and cannot measure visible duration or exclude a change between samples.
+
+**Local comparison.** With the reported death 3 HUD transitions and sample times supplied to the mock, the decompiled v19 and local v20 scripts each reproduced all 23 mod lines from local death detection through respawn after the numbered header. Intermediate poll times were modeled. Starting on Infernus yielded no request. A simulated reversal spanning the first two early checks appeared in both traces without adding a click. This checks the decisions and diagnostics only.
+
+### v19 Windows startup · 28 December 2026
+
+PR #23 merged at `815fa13`. The main download matched the reviewed v19 package. F7 reported v19 paused in the Hideout at startup and after eight seconds. The installed hash is unknown. The solo Street Brawl above followed this startup check.
+
 ### v19 HUD recovery and camera diagnostics · 28 December 2026
 
-The updated Standard package is 64,855 bytes, SHA-256 `d52f67694d47ad1d0018edb139e22ec7e1e3112a943a5a96d64f7d1833245ff0`. The checker distinguishes it from the earlier local v19 below. The rebuild matched byte for byte. Compared with v18 at `fd96b25`, only the script changed inside the two-file archive. All 207 HUD tests passed on source and on the decompiled package, along with ten installation checks. Windows validation is pending.
+The updated Standard package is 64,855 bytes, SHA-256 `d52f67694d47ad1d0018edb139e22ec7e1e3112a943a5a96d64f7d1833245ff0`. The checker distinguishes it from the earlier local v19 below. The rebuild matched byte for byte. Compared with v18 at `fd96b25`, only the script changed inside the two-file archive. All 207 HUD tests passed on source and on the decompiled package, along with ten installation checks. See the solo Street Brawl and ranked results above for Windows gameplay evidence.
 
 **HUD recovery.** In simulation, six brief top bar outages caused eight requests for an ignored click and could erase a manual choice. With the same valid bar and local player, v19 preserves the choice and limits that case to two attempts. A different owner, expiry, disconnect or respawn cannot resume the old request.
 

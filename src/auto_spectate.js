@@ -9,7 +9,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const version = 'v19';
+    const version = 'v20';
     const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
@@ -435,7 +435,7 @@
 
     // Read the bar independently of the marker, including dead portraits.
     // Keep only slots and fixed states. Optional panel failures cannot veto a click.
-    function cameraState(cards, living, view) {
+    function cameraSignals(cards, living, view) {
         try {
             // Independent samples have no selection snapshot to reuse.
             const scan = !view || view.marked || !living.length;
@@ -457,12 +457,23 @@
                         matches.length ? 'ambiguous' : 'unknown';
                 }
             } catch (_) { label = '?'; }
-            const state = 'row=' + row + ' marks=' + (marks.join(',') || '-') + ' bar=' + label +
-                ' mode=' + (view.mode ? 1 : 0) + ' selected=' + (hudClass(['player_selected']) ? 1 : 0) +
-                ' barState=' + (label === '?' ? '?' : view.barState) +
-                ' scoreboard=' + (hudClass(['wants_scoreboard']) ? 1 : 0);
-            return { marks, label, state };
-        } catch (_) { return { marks: [], label: '?', state: 'unreadable' }; }
+            return { marks, label, row, mode: view.mode, barState: view.barState };
+        } catch (_) { return { marks: [], label: '?' }; }
+    }
+
+    // These HUD flags are only for F7. A stale optional panel must never
+    // erase the observed camera or change whether we request our own view.
+    function diagnosticFlag(name) {
+        try { return hudClass([name]) ? 1 : 0; }
+        catch (_) { return '?'; }
+    }
+
+    function describeCamera({ row, marks, label, mode, barState }) {
+        if (row === undefined) return 'unreadable';
+        return 'row=' + row + ' marks=' + (marks.join(',') || '-') + ' bar=' + label +
+            ' mode=' + (mode ? 1 : 0) + ' selected=' + diagnosticFlag('player_selected') +
+            ' barState=' + (label === '?' ? '?' : barState) +
+            ' scoreboard=' + diagnosticFlag('wants_scoreboard');
     }
 
     function finishFeedback(outcome) {
@@ -491,7 +502,7 @@
             if (local !== session.local || !local.BHasClass('Dead') || local.BHasClass('Disconnected') ||
                 !cards.includes(tail.card) || !tail.card.IsValid()) return;
             cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
-            const { state } = cameraState(cards, cards.filter(livingAlly));
+            const state = describeCamera(cameraSignals(cards, cards.filter(livingAlly)));
             if (state === 'unreadable') return;
             if (!earlyLogs) earlyLogs = [];
             earlyLogs.push('Follow +' + (now - session.startedAt) + 'ms afterMatchMs=' + (now - tail.at) +
@@ -517,7 +528,7 @@
         if (++tail.polls === 3) session.trace.tail = null;
         try {
             const ordered = cards.slice().sort((a, b) => a.actualxoffset - b.actualxoffset);
-            const { state } = cameraState(ordered, living, view);
+            const state = describeCamera(cameraSignals(ordered, living, view));
             if (tail.polls === 1 || tail.state !== state) {
                 log('Follow +' + (now - session.startedAt) + 'ms afterMatchMs=' + (now - tail.at) +
                     ' target=' + (ordered.indexOf(tail.card) + 1) + ' ' + state);
@@ -572,7 +583,9 @@
             }
         } else if (!trace.events) return;
 
-        const { state, marks, label } = cameraState(cards, living, view);
+        const signals = cameraSignals(cards, living, view);
+        const { marks, label } = signals;
+        const state = describeCamera(signals);
         if (feedback && (phase === 'pending' || phase === 'match')) {
             const delay = now - request.sentAt;
             if (feedback.marker === '-' && marks.includes(slot)) feedback.marker = delay;
@@ -676,18 +689,20 @@
         if (!mode || wipe.done || (session.selfRequested && wipe.sentAt === undefined)) return;
         cards.sort((a, b) => a.actualxoffset - b.actualxoffset);
         const slot = cards.indexOf(local) + 1;
-        const { marks, label, state } = cameraState(cards, [], { mode });
+        const signals = cameraSignals(cards, [], { mode });
+        const { marks, label } = signals;
         const self = marks.includes(slot) || label === slot;
         if (wipe.sentAt !== undefined) {
             if (self || now - wipe.sentAt >= 1000) {
                 wipe.done = true;
-                log('Wipe feedback after=' + (now - wipe.sentAt) + 'ms local=' + slot + ' ' + state);
+                log('Wipe feedback after=' + (now - wipe.sentAt) + 'ms local=' + slot + ' ' + describeCamera(signals));
             }
             return;
         }
         // Leave the native death view alone unless the HUD identifies another
         // portrait. Either indicator on self is enough to suppress the click.
         if (self || (!marks.length && typeof label !== 'number')) return;
+        const state = describeCamera(signals);
         const button = local.FindChild('SpectatePlayerButtonPanel');
         if (blockedBy(button) || button.GetParent() !== local || !wiped(cards, local)) return;
         session.selfRequested = true;

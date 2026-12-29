@@ -30,6 +30,6 @@ To remove it, close Deadlock and move that VPK outside the game folders. Restore
 
 If the camera flashes to another hero, [the F7 guide](docs/testing.md#camera-behavior) shows how to compare the first view with the final target. You can play normally without opening the console.
 
-This test build writes extra camera details to F7. Filter for `[Auto Spectate]` and look for `Loaded. Diagnostics v19.` If you previously used Sandbox Check, move that copy outside the game folders. Only the standard download is needed.
+This test build writes extra camera details to F7. Filter for `[Auto Spectate]` and look for `Loaded. Diagnostics v20.` If you previously used Sandbox Check, move that copy outside the game folders. Only the standard download is needed.
 
 [Install help and testing](docs/testing.md) · [Playtest history](docs/history.md) · [Development and builds](docs/development.md)
