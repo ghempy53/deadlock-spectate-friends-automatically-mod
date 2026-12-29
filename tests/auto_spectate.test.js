@@ -3670,3 +3670,29 @@ test('v18 ranked entries act on the first ready poll and settle without retries'
         assert.ok(g.messages.some(m => m.includes(outcome + ' portrait ' + target + ' via ')), clock);
     }
 });
+
+test('optional HUD flags cannot suppress or trigger a wipe request', () => {
+    for (const field of ['player_selected', 'wants_scoreboard']) {
+        for (const signal of ['marker', 'bar', 'self', 'unknown']) {
+            const g = wipedTeam();
+            if (signal === 'marker' || signal === 'self') g.watch(g.row[4]);
+            if (signal === 'bar') spectateBar(g, 'Fourth');
+            if (signal === 'self') spectateBar(g, 'Me');
+            const has = g.hud.BHasClass.bind(g.hud);
+            g.hud.BHasClass = name => {
+                if (name === field) throw new Error('private detail');
+                return has(name);
+            };
+            g.die();
+            g.advance(2000);
+            const away = signal === 'marker' || signal === 'bar';
+            assert.deepEqual(g.commands, away ? [5] : [], field + ' ' + signal);
+            if (away) assert.match(g.messages.join('\n'), field === 'player_selected' ?
+                /wipe, self only.*selected=\?/ : /wipe, self only.*scoreboard=\?/);
+            g.row[3].classes.delete('Dead');
+            g.advance(300);
+            assert.deepEqual(g.commands, away ? [5, 3] : [3]);
+            assert.doesNotMatch(g.messages.join('\n'), /private detail|HUD read failed/);
+        }
+    }
+});

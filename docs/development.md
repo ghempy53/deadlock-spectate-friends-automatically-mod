@@ -2,18 +2,22 @@
 
 ## Resume here
 
-**v19** preserves the camera and retry budget during brief HUD gaps and protects both pending and confirmed selections from transient portrait loss. See the [test results and package hash](history.md). The three v18 ranked flashes to Lash each involved one request. The effect on that initial view is still unknown. Both v16 Street Brawls are complete. The local view during a full wipe remains unverified.
+**v20** separates the camera signals used during a wipe from optional F7 flags. Only the simulation has reproduced the failure. Selection priorities, entry timing and the native button remain unchanged. See the [local results](history.md).
+
+**Windows baseline** — PR #23 merged at `815fa13`. The main download matched the tested v19 package. F7 confirmed v19 loading and pausing in the Hideout at startup and after eight seconds. The installed hash is unknown. The [solo v19 Street Brawl and ranked match](history.md) are complete. Ranked confirmed lane priority through 9:03 and kill ranking at 10:00. All eight requests confirmed on the first attempt, including a switch after target death. Only the first two ranked entries have visual reports, both clean. In Street Brawl, one of four entries flickered from Lash to Infernus with one request and no sampled switch back. The mod made zero requests during extensive manual switching on a tied lead.
+
+**v19** preserves the camera and retry budget during brief HUD gaps and protects both pending and confirmed selections from transient portrait loss. See the [test results and package hash](history.md). The three v18 ranked flashes to Lash each involved one request. The effect on Standard entry remains unknown. In v19 Street Brawl the player saw their own model in spawn during a wipe without a self request. Acceptance of an active self request and the first return remain unverified on v19.
 
 Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the root VPK to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next Windows check** — With the reviewed v19 package, compare one natural entry with the [F7 timeline](testing.md#camera-behavior). Record the death number, first visible hero and settled hero. Watch for any switch back after the intended hero appears. An original-speed clip can distinguish a change in the world view from a name, portrait or model change.
+**Next Windows check** — Both v19 solo tests are complete. After verifying the merged v20 download against the tested package, use one normal entry through respawn to check selection and manual control. If a full wipe occurs naturally, note the visible hero and first return. Compare any self request with wipe feedback in the [F7 timeline](testing.md#camera-behavior). No forced wipe is needed.
 
 **Recovery limits** — Reuse the existing 500 ms roster grace when Hud, HudCore or TopBar disappears during a death. Require the same valid bar and local player. A hidden or temporarily omitted target of an outstanding click can retain its request for one normal 150 ms follow interval on the same row. Check the existing retry deadline and living camera before any further action. Never activate a hidden, omitted, dead or disconnected ally. Actual owner replacement still ends the session.
 
 ## Steps to v1.0
 
-1. **Review the diagnostic build.** Keep the previous VPK outside the game folders for rollback. After the reviewed change merges, verify the main download matches the tested hash and install only `auto-spectate.vpk`.
-2. **Review the Windows evidence.** The v18 ranked match and both v16 Street Brawls are complete. Use the [camera check](testing.md#camera-behavior) only for a new uncertainty. Leave wipes, reconnects and replays to normal play.
+1. **Verify the diagnostic package.** Compare the main download with the tested v20 hash before installation. Keep v19 outside the game folders for rollback.
+2. **Review the Windows evidence.** The v18 ranked match, both v16 Street Brawls and both solo v19 matches are complete. Use the [camera check](testing.md#camera-behavior) only for a new uncertainty. Leave wipes, reconnects and replays to normal play.
 3. **Decide from the evidence.** Compare the observed transition with the actual decision, first usable button, activation count and feedback. Reproduce a wrong or unnecessary switch before changing the code. If only a brief initial view remains and an earlier safe switch cannot be demonstrated, document that limitation.
 4. **Prepare the public build.** Once evidence collection is finished, reduce development logging, review tracked files and player instructions, and keep the public v1.0.0 label distinct from the internal diagnostic number. Preserve old hashes in the checker.
 5. **Verify the candidate.** Repeat the local checks below and compare the decompiled package against the last tested build. For changed executable or package content, check one normal Windows entry through respawn with the exact candidate. Stop if loading, selection or manual control regresses.
