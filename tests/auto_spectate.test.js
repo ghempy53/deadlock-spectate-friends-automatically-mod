@@ -10,6 +10,8 @@ const source = readFileSync(join(__dirname, '../src/auto_spectate.js'), 'utf8');
 const version = source.match(/^\s*const version = '(v\d+)';/m)?.[1];
 assert.ok(version, 'the HUD script must declare its release version');
 const loaded = '[Auto Spectate] Loaded. Diagnostics ' + version + '.';
+const noProbe = where => '[Auto Spectate] Camera probe ' + where +
+    ' controls=unavailable top=skipped slot=skipped solo=0 bots=0';
 
 class Panel {
     constructor(parent, id, paneltype = 'Panel', ...classes) {
@@ -1499,6 +1501,7 @@ test('one delayed startup summary survives noisy loading without logging every p
     g.advance(60000);
     assert.deepEqual(g.messages, [
         loaded,
+        noProbe('match'),
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 3.',
         loaded + ' Status after 8s. HUD ready. Local player alive. Team portraits 3.'
     ]);
@@ -1512,11 +1515,12 @@ test('Hideout reports the version before portraits load and keeps it in the dela
     g.hud.classes.add('connectedToHideout');
     g.advance(300);
     assert.deepEqual(g.messages, [
+        noProbe('hideout'),
         loaded + ' Paused during connectedToHideout.'
     ]);
     g.advance(60000);
-    assert.equal(g.messages.length, 2);
-    assert.equal(g.messages[1],
+    assert.equal(g.messages.length, 3);
+    assert.equal(g.messages[2],
         loaded + ' Status after 8s. Paused during connectedToHideout.');
     assert.deepEqual(g.commands, []);
 });
@@ -1528,7 +1532,7 @@ test('each Hideout state reports the version on entry even after startup', () =>
         g.messages.length = 0;
         g.hud.classes.add(state);
         g.advance(10000);
-        assert.deepEqual(g.messages, [loaded + ' Paused during ' + state + '.']);
+        assert.deepEqual(g.messages, [noProbe('hideout'), loaded + ' Paused during ' + state + '.']);
         g.hud.classes.delete(state);
         g.advance();
         assert.match(g.messages.at(-1), /HUD ready/);
@@ -1567,10 +1571,11 @@ test('startup identifies missing HUD panels, empty portraits and missing local p
     g.advance(10000);
     g.cards[0].classes.add('LocalPlayer');
     g.advance(10000);
-    assert.deepEqual(g.messages.slice(-4), [
+    assert.deepEqual(g.messages.slice(-5), [
         '[Auto Spectate] Waiting for an allied PlayersContainer.',
         '[Auto Spectate] Waiting for player portraits.',
         '[Auto Spectate] Waiting for the LocalPlayer marker.',
+        noProbe('match'),
         '[Auto Spectate] HUD ready. Local player alive. Team portraits 2.'
     ]);
     assert.deepEqual(g.commands, []);
@@ -4003,4 +4008,429 @@ test('fallback resumes an interrupted native row without duplicating controls or
         assert.equal(row.FindChildrenWithClassTraverse('SettingsRowResetButton').length, 1);
         checkSwitch(row.FindChildTraverse('AutoSpectateFriendsToggle'), true);
     }
+});
+
+// Registration answers whether Panorama distinguishes these names. It cannot
+// establish the arguments or whether a camera request would be honored.
+const recognitionNames = [
+    'CitadelCopySelectedBuildContentsToClipboard', 'AutoSpectateUnknownV22',
+    'CitadelSwitchSpectatorCameraToTopBarIndex', 'CitadelSwitchSpectatorCameraToSlot'
+];
+
+function recognitionFixture(fault = '', mode = 'soloBotMatch') {
+    const g = laneMatch();
+    const [known, bogus, top, slot] = recognitionNames;
+    if (mode) g.hud.classes.add(mode);
+    g.cards[1].FindChildrenWithClassTraverse('PlayerName')[0].text = 'PRIVATE_PLAYER';
+    const tried = [], registered = [], removed = [];
+    g.$.RegisterForUnhandledEvent = (name, callback) => {
+        tried.push([name, typeof callback]);
+        if ((name === bogus && fault !== 'accept bogus') || (name === known && fault === 'reject known') ||
+            (name === top && fault === 'reject top') || (name === slot && fault === 'reject slot')) {
+            throw new TypeError('PRIVATE_ERROR');
+        }
+        if (name === known && fault === 'no handle') return undefined;
+        const handle = registered.length; // Zero is a valid first handle.
+        registered.push([name, handle]);
+        return handle;
+    };
+    if (fault !== 'no cleanup') g.$.UnregisterForUnhandledEvent = (name, handle) => {
+        removed.push([name, handle]);
+        if (fault === 'throw cleanup') throw new Error('PRIVATE_CLEANUP');
+    };
+    if (fault === 'no register') delete g.$.RegisterForUnhandledEvent;
+    g.reload();
+    const master = mountToggle(g);
+    function offered(id) {
+        const toggle = g.hud.FindChildTraverse(id);
+        if (!toggle) return false;
+        for (let panel = toggle; panel; panel = panel.GetParent()) {
+            if (panel.visible === false || panel.BHasClass('Hidden')) return false;
+        }
+        assert.equal(toggle.paneltype, 'CitadelSettingsToggle');
+        assert.equal(toggle.attrs.convar, undefined);
+        assert.equal(toggle.style, undefined);
+        return true;
+    }
+    function check(topAllowed, slotAllowed) {
+        assert.equal(offered('AutoSpectateTopBarTest'), topAllowed, 'top bar / ' + fault);
+        assert.equal(offered('AutoSpectateSlotTest'), slotAllowed, 'slot / ' + fault);
+        assert.deepEqual(g.activations, []);
+        assert.doesNotMatch(g.messages.join('\n'), /PRIVATE_|HUD read failed|Could not attach/);
+    }
+    return { g, master, tried, registered, removed, check };
+}
+
+test('camera recognition removes every accepted handle including zero and dispatches nothing', () => {
+    for (const fault of ['', 'reject top', 'reject slot']) {
+        const { g, tried, registered, removed, check } = recognitionFixture(fault);
+        g.advance(9000);
+        assert.deepEqual(tried.map(([name]) => name).sort(), [...recognitionNames].sort());
+        assert.ok(tried.every(([, type]) => type === 'function'));
+        assert.equal(registered.length, fault ? 2 : 3);
+        assert.deepEqual(removed, registered);
+        assert.match(g.messages.join('\n'), /Camera probe/);
+        check(fault !== 'reject top', fault !== 'reject slot');
+    }
+});
+
+test('failed controls or unavailable cleanup keep both trials locked and the settings loop responsive', () => {
+    for (const fault of ['accept bogus', 'reject known', 'no handle', 'no register', 'no cleanup', 'throw cleanup']) {
+        const { g, master, tried, registered, removed, check } = recognitionFixture(fault);
+        g.advance(3000);
+        check(false, false);
+        assert.equal(new Set(tried.map(([name]) => name)).size, tried.length, fault);
+        if (fault === 'no cleanup') assert.deepEqual(registered, []);
+        if (fault === 'throw cleanup') assert.ok(removed.length);
+        if (fault === 'accept bogus') assert.deepEqual(removed, registered);
+        master.onactivate();
+        g.advance();
+        checkSwitch(master, false);
+        check(false, false);
+    }
+});
+
+test('leaving the Hideout rechecks both camera names once for the playable HUD', () => {
+    const { g, tried, registered, removed, check } = recognitionFixture('', 'connectedToHideout');
+    g.advance(3000);
+    check(false, false);
+    assert.deepEqual(tried.map(([name]) => name).sort(), [...recognitionNames].sort());
+    g.hud.classes.delete('connectedToHideout');
+    g.hud.classes.add('soloBotMatch');
+    g.advance(3000);
+    assert.deepEqual(tried.map(([name]) => name).sort(), recognitionNames.concat(recognitionNames).sort());
+    assert.deepEqual(removed, registered);
+    check(true, true);
+});
+
+test('recognition alone cannot offer camera trials in a normal, co-op or excluded HUD', () => {
+    for (const mode of ['', 'connectedToBotMatch', 'TeamSpectator', 'replay_playback', 'inPostGame']) {
+        const { g, check } = recognitionFixture('', mode);
+        if (mode && mode !== 'connectedToBotMatch') g.hud.classes.add('soloBotMatch');
+        g.advance();
+        check(false, false);
+    }
+});
+
+test('camera trial controls withdraw on lost bot evidence, death or disabling Auto Spectate', () => {
+    for (const reason of ['mode', 'dead', 'off']) {
+        const { g, master, check } = recognitionFixture();
+        check(true, true);
+        if (reason === 'mode') g.hud.classes.delete('soloBotMatch');
+        if (reason === 'dead') g.cards[0].classes.add('Dead');
+        if (reason === 'off') master.onactivate();
+        g.advance();
+        check(false, false);
+    }
+});
+
+// Independent camera feedback. No native event changes a portrait in this
+// fixture unless the test explicitly models that change.
+function cameraTrial(key = 'top') {
+    const { g, master } = recognitionFixture();
+    const id = key === 'top' ? 'AutoSpectateTopBarTest' : 'AutoSpectateSlotTest';
+    const { spec, label } = spectateBar(g, '');
+    const calls = [];
+    const [me, baseline, target, other] = g.cards;
+    const control = () => g.hud.FindChildTraverse(id);
+    const log = () => g.messages.filter(m => m.includes('Camera test')).join('\n');
+    function view(card) {
+        g.watch(card);
+        label.text = card ? card.FindChildrenWithClassTraverse('PlayerName')[0].text : '';
+        spec.actuallayoutheight = card ? 90 : 0;
+    }
+    view(null);
+    function arm() {
+        control().onactivate();
+        assert.ok(control().BHasClass('ToggleOn'));
+    }
+    function death() {
+        me.classes.add('Dead');
+        g.hud.classes.add('dead');
+    }
+    function enter(card) {
+        g.hud.classes.add('spec_mode');
+        view(card);
+    }
+    const click = g.$.DispatchEvent;
+    g.$.DispatchEvent = (...args) => {
+        if (args[0] === 'Activated') return click(...args);
+        calls.push([...args, g.hud.BHasClass('spec_mode')]);
+    };
+    function late() {
+        arm();
+        death();
+        g.advance(3800);
+        assert.deepEqual(calls, []);
+        enter(baseline);
+        g.advance(320);
+    }
+    function calibrate() {
+        late();
+        assert.equal(calls.length, 1);
+        view(target);
+        g.advance(850);
+        assert.match(log(), /result=switch-confirmed/);
+        assert.deepEqual(g.commands, []);
+        view(null);
+        g.respawn();
+        assert.match(control().FindChild('label').text, /before entry/);
+        assert.ok(control().BHasClass('ToggleOff'));
+    }
+    function check(expected) {
+        assert.equal(calls.length, expected);
+        assert.deepEqual(g.commands, [], 'normal clicks must not contaminate an armed death');
+        assert.doesNotMatch(g.messages.join('\n'), /PRIVATE_|HUD read failed|Could not attach/);
+    }
+    return { g, master, me, baseline, target, other, control, log, arm, death, enter, view, label,
+        late, calibrate, calls, check };
+}
+
+test('both camera names require a fresh opt-in and the same confirmed argument for early entry', () => {
+    for (const key of ['top', 'slot']) for (const frame of [4, 8, 16]) {
+        const t = cameraTrial(key);
+        t.g.frameMs = frame;
+        // Deliberately separate the numeric panel suffix from screen position.
+        t.target.id = 'TopBarPlayer10';
+        const event = recognitionNames[key === 'top' ? 2 : 3];
+        const arg = key === 'top' ? 3 : 10;
+        t.calibrate();
+        assert.deepEqual(t.calls, [[event, arg, true]]);
+        t.arm();
+        t.death();
+        t.g.advance(2350);
+        t.check(1);
+        t.g.advance(650);
+        assert.deepEqual(t.calls, [[event, arg, true], [event, arg, false]]);
+        t.view(t.target);
+        t.g.advance(1000);
+        assert.match(t.log(), /before entry \+/);
+        assert.doesNotMatch(t.log(), /result=first-hud-match/);
+        t.enter(t.target);
+        t.g.advance(900);
+        assert.match(t.log(), /result=first-hud-match firstMark=3 firstBar=3/);
+        t.view(t.other);
+        t.g.advance(10000);
+        t.check(2);
+        t.view(null);
+        t.g.respawn();
+        assert.match(t.control().FindChild('label').text, /after entry/);
+        t.g.die();
+        assert.deepEqual(t.g.commands, [2], 'normal selection restored');
+    }
+});
+
+test('late calibration requires a distinct stable change on both indicators', () => {
+    for (const result of ['ignored', 'one signal', 'wrong', 'temporary', 'throw', 'unavailable', 'target dies']) {
+        const t = cameraTrial();
+        const send = t.g.$.DispatchEvent;
+        if (result === 'throw') t.g.$.DispatchEvent = (...args) => {
+            send(...args);
+            throw new TypeError('PRIVATE_DISPATCH');
+        };
+        t.late();
+        if (result === 'one signal') t.g.watch(t.target);
+        if (result === 'wrong') t.view(t.other);
+        if (result === 'target dies') t.target.classes.add('Dead');
+        if (result === 'unavailable') t.g.hud.classes.delete('spec_mode');
+        if (result === 'temporary') {
+            t.view(t.target);
+            t.g.advance(200);
+            t.view(t.baseline);
+        }
+        t.g.advance(9500);
+        t.check(1);
+        assert.doesNotMatch(t.log(), /switch-confirmed/);
+        t.view(null);
+        t.g.respawn();
+        assert.match(t.control().FindChild('label').text, /after entry/);
+    }
+});
+
+test('a later match, ignored early request, reset or manual switch never produces a second request', () => {
+    for (const result of ['different', 'late', 'split', 'manual', 'preview']) {
+        const t = cameraTrial();
+        t.calibrate();
+        t.arm();
+        t.death();
+        t.g.advance(3300);
+        if (result === 'preview') t.view(t.target);
+        t.g.advance(600);
+        t.enter(result === 'manual' ? t.target : t.baseline);
+        if (result === 'split') t.g.watch(t.target);
+        t.g.advance(130);
+        if (result === 'late' || result === 'split') t.view(t.target);
+        if (result === 'manual') t.view(t.other);
+        t.g.advance(15000);
+        t.check(2);
+        assert.doesNotMatch(t.log(), /result=first-hud-match/);
+        assert.match(t.log(), result === 'late' || result === 'split' ? /late-match/ :
+            result === 'manual' ? /view-changed/ : /unconfirmed/);
+    }
+});
+
+test('an armed trial ends on cancellation, bad mapping, owner loss or early camera input', () => {
+    for (const change of ['reset', 'cancel', 'master', 'reload', 'expired', 'dead', 'roster',
+        'mode', 'entered', 'identity', 'slot', 'hidden', 'gap', 'replay', 'read', 'bar']) {
+        const t = cameraTrial('slot');
+        t.calibrate();
+        t.arm();
+        if (change === 'reset') t.control().parent.parent.children[5].onactivate();
+        if (change === 'cancel') t.control().onactivate();
+        if (change === 'master') t.master.onactivate();
+        if (change === 'expired') t.g.advance(181000);
+        t.death();
+        t.g.advance(1100);
+        if (change === 'reload') t.g.reload();
+        if (change === 'dead') t.target.classes.add('Dead');
+        if (change === 'roster') t.other.actualxoffset = 100;
+        if (change === 'mode') t.g.hud.classes.delete('soloBotMatch');
+        if (change === 'entered') t.enter(t.other);
+        if (change === 'identity') t.target.FindChildrenWithClassTraverse('PlayerName')[0].text = 'PRIVATE_NEW';
+        if (change === 'slot') t.target.id = 'TopBarPlayer9';
+        if (change === 'hidden') t.target.visible = false;
+        if (change === 'gap') t.me.classes.delete('LocalPlayer');
+        if (change === 'replay') t.g.hud.classes.add('deathReplayActive');
+        if (change === 'read') t.target.IsValid = () => { throw new Error('PRIVATE_STALE'); };
+        if (change === 'bar') t.g.top.id = 'Gone';
+        t.g.advance(600);
+        t.me.classes.add('LocalPlayer');
+        t.target.IsValid = () => true;
+        t.g.top.id = 'TopBar';
+        t.g.hud.classes.delete('deathReplayActive');
+        t.g.hud.classes.add('soloBotMatch');
+        t.g.advance(5000);
+        assert.equal(t.calls.length, 1, change);
+        if (!['reset', 'cancel', 'expired'].includes(change)) t.check(1);
+    }
+});
+
+test('ambiguous IDs, a missing signal, and a change during the late baseline prevent a calibration click', () => {
+    for (const reason of ['duplicate', 'out of range', 'text', 'unstable', 'missing', 'name']) {
+        const t = cameraTrial('slot');
+        t.arm();
+        t.death();
+        t.g.advance(3800);
+        if (reason === 'duplicate') t.target.id = t.other.id;
+        if (reason === 'out of range') t.target.id = 'TopBarPlayer12';
+        if (reason === 'text') t.target.id = 'PRIVATE_SLOT';
+        if (reason === 'name') t.target.FindChildrenWithClassTraverse('PlayerName')[0].text = '';
+        t.enter(t.baseline);
+        if (reason === 'missing') t.label.text = '';
+        t.g.advance(75);
+        if (reason === 'unstable') t.view(t.other);
+        t.g.advance(18000);
+        t.check(0);
+        assert.ok(t.log().split('\n').length < 7);
+    }
+});
+
+test('one-sided switches and hidden rows cannot supply a clean calibration', () => {
+    for (const change of ['before', 'after', 'hidden', 'two locals', 'lost baseline']) {
+        const t = cameraTrial();
+        if (change === 'after' || change === 'lost baseline') {
+            t.late();
+            if (change === 'after') t.g.watch(t.other);
+            else t.baseline.classes.add('Dead');
+            t.g.advance(80);
+            t.view(t.target);
+        } else {
+            t.arm();
+            t.death();
+            t.g.advance(3600);
+            if (change === 'before') t.g.watch(t.other);
+            if (change === 'hidden') t.me.GetParent().visible = false;
+            if (change === 'two locals') t.other.classes.add('LocalPlayer');
+            t.g.advance(160);
+            t.enter(t.baseline);
+        }
+        t.g.advance(10000);
+        t.check(change === 'after' || change === 'lost baseline' ? 1 : 0);
+        assert.doesNotMatch(t.log(), /switch-confirmed/);
+    }
+});
+
+test('an intervening marker during entry rules out a clean HUD match even with a lagging bar', () => {
+    const t = cameraTrial();
+    t.calibrate();
+    t.arm();
+    t.g.advance(800);
+    assert.match(t.control().FindChild('label').text, /before entry/);
+    t.death();
+    t.g.advance(3900);
+    t.g.hud.classes.add('spec_mode');
+    t.g.watch(t.target);
+    t.g.advance(50);
+    t.g.watch(t.other);
+    t.g.advance(50);
+    t.view(t.target);
+    t.g.advance(2000);
+    t.check(2);
+    assert.match(t.log(), /result=late-match/);
+    assert.doesNotMatch(t.log(), /first-hud-match/);
+});
+
+test('ordinary play and a private match with no explicit opt-in use only the native ally button', () => {
+    for (const mode of ['', 'soloBotMatch', 'connectedToBotMatch']) {
+        const { g } = recognitionFixture('', mode);
+        g.die();
+        assert.deepEqual(g.commands, [2]);
+        assert.equal(g.activations[0][0], 'Activated');
+        assert.doesNotMatch(g.messages.join('\n'), /Camera test|PRIVATE_/);
+    }
+});
+
+test('a successful switch alone never arms the next death, even across a menu rebuild', () => {
+    const t = cameraTrial();
+    t.calibrate();
+    const stale = t.control().onactivate;
+    t.g.hud.children = t.g.hud.children.filter(p => p.id !== 'PopupManager');
+    mountToggle(t.g);
+    stale();
+    t.g.die();
+    assert.deepEqual(t.g.commands, [2]);
+    assert.equal(t.calls.length, 1);
+});
+
+test('a visible early portrait or a lost owner cancels the trial before dispatch', () => {
+    for (const change of ['button', 'disconnected', 'postgame', 'off', 'replacement']) {
+        const t = cameraTrial();
+        t.calibrate();
+        t.arm();
+        t.death();
+        t.g.advance(1800);
+        if (change === 'button') {
+            const button = t.target.FindChild('SpectatePlayerButtonPanel');
+            button.visible = true;
+            button.actuallayoutheight = 125;
+        }
+        if (change === 'disconnected') t.target.classes.add('Disconnected');
+        if (change === 'postgame') t.g.hud.classes.add('GameStatePostGame');
+        if (change === 'off') t.master.onactivate();
+        if (change === 'replacement') {
+            t.g.top.id = 'Old';
+            const top = new Panel(t.g.core, 'TopBar', 'CitadelHudTopBar');
+            const teams = t.g.top.FindChild('TeamsContainer');
+            teams.parent = top;
+            top.children.push(teams);
+        }
+        t.g.advance(2500);
+        t.enter(t.baseline);
+        t.g.advance(1500);
+        t.check(1);
+    }
+});
+
+test('Street Brawl calibration uses rendered order and never treats a card suffix as a top bar position', () => {
+    const t = cameraTrial();
+    t.g.hud.classes.add('gStreetBrawl');
+    const row = t.me.GetParent();
+    row.children = row.children.slice(0, 4);
+    row.children.forEach((card, i) => { card.actualxoffset = 300 - i * 90; });
+    t.late();
+    assert.deepEqual(t.calls, [[recognitionNames[2], 1, true]]);
+    t.view(t.other);
+    t.g.advance(1000);
+    assert.match(t.log(), /result=switch-confirmed/);
+    t.check(1);
 });

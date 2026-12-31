@@ -2,6 +2,16 @@
 
 ## Current checkpoint
 
+### v22 camera diagnostics · 31 December 2026
+
+Standard v22 is 86,881 bytes, SHA-256 `c3555c55323efb62e95147c3f84ec924912fe07c8222ace52aff712cc372312a`. The rebuilt archive matched byte for byte. Only the script changed from v21 at `ee68cb2`. All 235 HUD tests passed on source and again on the decompiled script. All ten PowerShell install checks passed.
+
+The simulator covered listener rejection, acceptance of a made-up event, failed cleanup, ignored requests, conflicting indicators, manual changes and replaced portraits. [Private bot tests](testing.md#camera-priority-tests) require a separate choice for each death. The simulator supplies the responses. Whether the game accepts either event or honors an early selection remains unknown.
+
+### Solo Street Brawl · v21
+
+PR #25 merged at `ee68cb2`. The player was Grey Talon. On death 1 the player saw Dynamo and the tied lead required no click. Flicker was unspecified. On death 2 the player reported a very fast flash to Lady Geist. On death 3 they saw Dynamo briefly before Lady Geist. Both times the marker and bar showed Dynamo before a single request to Lady Geist. The marker matched after 88 ms on each death. Neither request retried. The timing measures sampled feedback, so the duration of each visible flash remains unknown.
+
 ### v21 Camera Settings switch · 30 December 2026
 
 Game → Camera Settings now includes a native Auto Spectate switch. It starts on. Off cancels pending selections, retries and wipe requests. Turning it back on while dead waits for the next death. The setting survives menu rebuilds and script reloads on the same HUD. Persistence across a new HUD depends on optional local storage.

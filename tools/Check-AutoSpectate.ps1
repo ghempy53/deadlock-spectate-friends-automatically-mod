@@ -6,6 +6,7 @@
     $ErrorActionPreference = 'Stop'
     # The first entry is the current Standard download. Keep old hashes for upgrades.
     $known = [ordered]@{
+        'c3555c55323efb62e95147c3f84ec924912fe07c8222ace52aff712cc372312a' = 'Standard v22'
         '2e0d254b6dd596260a6b4240552caf38db1190198160b3408907eee5b43692ff' = 'Standard v21'
         'd06106e8681218420fdeb03bf4fb30c2d0d9ab51726b23bf67568af7c1c907fe' = 'Standard v21 (earlier Escape menu build)'
         'dd48a8a7fb1c239e76db2aed42a5a11bab74e83bc8cb2b0ca89b504aaae4630b' = 'Standard v20'

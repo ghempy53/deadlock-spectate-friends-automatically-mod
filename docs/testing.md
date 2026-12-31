@@ -9,7 +9,7 @@ With the game closed, keep one copy across all loaded folders, including `game\c
 - For a [manual install](https://gamebanana.com/tuts/17942), use a configured addons folder and a free numbered filename. If you already use [Deadlock Mod Manager](https://docs.deadlockmods.app/using-mod-manager/library#add-local-mods), choose **Mods Library → Add Local Mod** and enable one version. Check for duplicates from a prior manual install.
 - To identify a renamed file, run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\pak92_dir.vpk'` in its folder, substituting the actual filename. Compare the **full** hash with the [checker’s list](../tools/Check-AutoSpectate.ps1). A matching hash identifies the file. Check startup separately.
 - If the file is unclear, review the optional [read-only Windows checker](../tools/Check-AutoSpectate.ps1). Choose **Copy raw file** and paste the complete block into PowerShell. Set the path at the top first for a different Steam library. It reads `gameinfo.gi`, numbered VPK indexes and relevant loose files in the two folders. The number is an example. The checker identifies Auto Spectate by its files and hash.
-- Look for `One verified Standard v21.` A retired Sandbox Check or older Standard package on an active path triggers `HOLD`. On `HOLD`, identify unknown files or overlaps before changing anything. A v2 top-bar package and a v3+ base HUD package can coexist without a path collision. `OVERLAP [Base HUD]` means multiple providers. A stylesheet alone cannot replace a layout. The [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58) is a community reference. File inspection cannot prove what the running game loaded.
+- Look for `One verified Standard v22.` A retired Sandbox Check or older Standard package on an active path triggers `HOLD`. On `HOLD`, identify unknown files or overlaps before changing anything. A v2 top-bar package and a v3+ base HUD package can coexist without a path collision. `OVERLAP [Base HUD]` means multiple providers. A stylesheet alone cannot replace a layout. The [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58) is a community reference. File inspection cannot prove what the running game loaded.
 
 ## Did the script start?
 
@@ -19,9 +19,31 @@ The current package has no test panel. If the version is missing, check the inst
 
 ## Camera setting
 
-In a v21 match, open **Esc → Settings → Game → Camera Settings**. Compare **Auto Spectate** with the neighboring switches, including the label, spacing and hover background. Turn it off, then close and reopen Settings. Stop if the row is missing, duplicated, misaligned or fails to stay off.
+In a v22 match, open **Esc → Settings → Game → Camera Settings**. Compare **Auto Spectate** with the neighboring switches, including the label, spacing and hover background. Turn it off, then close and reopen Settings. Stop if the row is missing, duplicated, misaligned or fails to stay off.
 
 While off, Deadlock can still move the camera. The mod should send no new portrait activations. An earlier click can still finish. Turning it back on while dead leaves that death under manual control. The next death after respawn uses normal selection.
+
+## Camera priority tests
+
+**Start in the Hideout.** With Auto Spectate on, open F7 and save the single `[Auto Spectate] Camera probe hideout` line. Stop there for the first check. No match, death or console command is needed. This check briefly registers listeners and removes them without asking the camera to move.
+
+The expected control result is `controls=ok/rejected`. Deadlock recognized a known event and rejected a made-up one. If the controls differ or neither `top` nor `slot` says `ok`, stop. Even an `ok` only means the game accepted a listener.
+
+### Optional follow-up in a solo private bot match
+
+Only proceed after reviewing the Hideout result. Use a **solo private bot match**. In F7, check `Camera probe match` for the same controls, a recognized event and `solo=1`. The general `bots=1` flag alone will never enable a test. If those checks fail or the switch is missing, save the line and stop.
+
+1. While alive, open **Esc → Settings → Game → Camera Settings**. Turn on **Test top bar after entry** if available. If only the slot test is available, use **Test player slot after entry**. Close Settings. On the next death, leave the camera untouched. Deadlock picks first, then the test tries once to switch to a different living teammate. Note the two heroes and keep the `Camera test` lines. Stop unless you saw that switch and F7 reports `result=switch-confirmed`.
+2. After respawning in the same match, turn on **before entry** for the same option. It reuses the same teammate and number. On the next death, note the very first hero, any visible flash and the settled hero. Save the `Camera test` lines. Stop after this death.
+
+Each switch starts off, expires after three minutes and covers one death. Switch it off while alive to cancel. During a test death Auto Spectate skips its normal clicks and retries, even if the test stops. Manual controls remain available. Ordinary selection resumes on the next unarmed death.
+
+| F7 result | What it establishes |
+| --- | --- |
+| `switch-confirmed` | The marker and bar agreed on the requested alternative for at least 400 ms after entry. |
+| `first-hud-match` | The first sampled marker and bar matched the early request and stayed there. Deadlock could have picked the same hero independently. F7 can miss a visible flash between polls. |
+| `late-match` | At least one indicator showed another hero before both settled on the requested target. |
+| `unconfirmed` or `stopped=…` | The test could not establish a stable result. Keep the reason and stop. |
 
 ## Camera behavior
 
