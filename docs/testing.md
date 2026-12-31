@@ -9,7 +9,7 @@ With the game closed, keep one copy across all loaded folders, including `game\c
 - For a [manual install](https://gamebanana.com/tuts/17942), use a configured addons folder and a free numbered filename. If you already use [Deadlock Mod Manager](https://docs.deadlockmods.app/using-mod-manager/library#add-local-mods), choose **Mods Library → Add Local Mod** and enable one version. Check for duplicates from a prior manual install.
 - To identify a renamed file, run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\pak92_dir.vpk'` in its folder, substituting the actual filename. Compare the **full** hash with the [checker’s list](../tools/Check-AutoSpectate.ps1). A matching hash identifies the file. Check startup separately.
 - If the file is unclear, review the optional [read-only Windows checker](../tools/Check-AutoSpectate.ps1). Choose **Copy raw file** and paste the complete block into PowerShell. Set the path at the top first for a different Steam library. It reads `gameinfo.gi`, numbered VPK indexes and relevant loose files in the two folders. The number is an example. The checker identifies Auto Spectate by its files and hash.
-- Look for `One verified Standard v20.` A retired Sandbox Check or older Standard package on an active path triggers `HOLD`. On `HOLD`, identify unknown files or overlaps before changing anything. A v2 top-bar package and a v3+ base HUD package can coexist without a path collision. `OVERLAP [Base HUD]` means multiple providers. A stylesheet alone cannot replace a layout. The [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58) is a community reference. File inspection cannot prove what the running game loaded.
+- Look for `One verified Standard v21.` A retired Sandbox Check or older Standard package on an active path triggers `HOLD`. On `HOLD`, identify unknown files or overlaps before changing anything. A v2 top-bar package and a v3+ base HUD package can coexist without a path collision. `OVERLAP [Base HUD]` means multiple providers. A stylesheet alone cannot replace a layout. The [expected search order](https://github.com/Slush97/grimoire/blob/e3d60e9ae40d741bc3f7048a072f8e9780e426ca/docs/multi-folder-addon-overflow.md#L49-L58) is a community reference. File inspection cannot prove what the running game loaded.
 
 ## Did the script start?
 
@@ -17,9 +17,15 @@ Filter F7 for `[Auto Spectate]`. The script prints its version at startup, on en
 
 The current package has no test panel. If the version is missing, check the installed hash and competing base HUD files above.
 
+## Camera setting
+
+In a v21 match, open **Esc → Settings → Game → Camera Settings**. Compare **Auto Spectate** with the neighboring switches, including the label, spacing and hover background. Turn it off, then close and reopen Settings. Stop if the row is missing, duplicated, misaligned or fails to stay off.
+
+While off, Deadlock can still move the camera. The mod should send no new portrait activations. An earlier click can still finish. Turning it back on while dead leaves that death under manual control. The next death after respawn uses normal selection.
+
 ## Camera behavior
 
-For v19 or v20, observe one normal death. Note the death number, the first hero you see, the settled hero and whether the view switches back after settling. Save the full `[Auto Spectate]` lines from `Death` through `Local player respawned` before clearing F7. Include a short original-speed clip if one is available. One example is enough, even if clean.
+With Auto Spectate on, observe one normal death. Note the death number, the first hero you see, the settled hero and whether the view switches back after settling. Save the full `[Auto Spectate]` lines from `Death` through `Local player respawned` before clearing F7. Include a short original-speed clip if one is available. One example is enough, even if clean.
 
 If a full team wipe happens naturally while you’re dead, watch the transition from your own model to the first teammate back. Save the corresponding `[Auto Spectate]` lines through that switch or your respawn. If the camera stays on a dead teammate, note the hero and stop there. There is no need to force a wipe.
 
@@ -33,6 +39,7 @@ Times are relative to the first poll that detected the death unless indicated ot
 
 | Filtered F7 text | Interpretation |
 | --- | --- |
+| `Auto Spectate off.` or `Auto Spectate on.` | Off ends the current session and cancels retries. A pending click can report `Feedback` with `end=stopped`. Disabled deaths do not start a session. |
 | `Death` | The session number can reset on a script reload or paused game state. Use the version and `clockSeconds` to line it up with the scoreboard. A dash means the Standard clock was unavailable. |
 | `Lane partner locked`, `InParty`, `Remembered`, `Ranked by`, `Chose` | `InParty` counts living contenders marked now. `Remembered` counts additional eligible allies recognized earlier in the match. A single party contender wins without a score comparison. |
 | `Waiting for lane partner button` or `Waiting for spectator mode` | The selected control has yet to become usable. A living partner gets up to 400 ms from the first usable alternative. |

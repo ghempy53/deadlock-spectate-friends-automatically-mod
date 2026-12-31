@@ -44,6 +44,10 @@ class Panel {
 }
 
 function match(...allies) {
+    return matchWithStorage(undefined, ...allies);
+}
+
+function matchWithStorage(persistentStorage, ...allies) {
     const root = new Panel(null, '', 'Panel', 'WindowRoot');
     const hud = new Panel(root, 'Hud', 'CitadelHud', 'WindowRoot');
     const core = new Panel(hud, '', 'Panel', 'HudCore');
@@ -85,6 +89,7 @@ function match(...allies) {
         now = stop;
     }
     const $ = {
+        persistentStorage,
         GetContextPanel: () => root,
         Msg(message) { messages.push(message); },
         Schedule(seconds, callback) {
@@ -3694,5 +3699,308 @@ test('optional HUD flags cannot suppress or trigger a wipe request', () => {
             assert.deepEqual(g.commands, away ? [5, 3] : [3]);
             assert.doesNotMatch(g.messages.join('\n'), /private detail|HUD read failed/);
         }
+    }
+});
+
+// Match the rendered Game > Camera Settings row, including the native
+// SettingsRow snippet and the children created by CitadelSettingsToggle.
+function cameraPopup(owner) {
+    const manager = owner.FindChild('PopupManager') || new Panel(owner, 'PopupManager');
+    const popup = new Panel(manager, '', 'PopupSettings', 'SettingsPopupVisible');
+    const body = new Panel(popup, 'SettingsBody');
+    const game = new Panel(body, 'citadel_settings_game', 'Panel', 'SettingsSectionContainer');
+    const column = new Panel(game, 'SettingsSubsectionFirstColumn', 'Panel', 'SettingsSectionColumn');
+    const row = new Panel(column, '', 'Panel', 'SettingsRow', 'SettingsRowSlider');
+    const fov = new Panel(new Panel(row, 'SettingsRowContent'), 'CameraFOV', 'CitadelSettingsSlider');
+    return { popup, column, fov };
+}
+
+function createPanel(type, parent, id, attrs = {}) {
+    const p = new Panel(parent, id, type, ...(attrs.class || '').split(' ').filter(Boolean));
+    p.attrs = attrs;
+    p.AddClass = name => p.classes.add(name);
+    p.SetHasClass = (name, on) => on ? p.classes.add(name) : p.classes.delete(name);
+    p.SetPanelEvent = (event, handler) => { p[event] = handler; };
+    if (type === 'CitadelSettingsToggle') {
+        new Panel(p, 'label', 'Label', 'SettingLabel').text = attrs.text;
+        new Panel(new Panel(p, 'button', 'Panel', 'SwitchButton'), 'handle');
+    }
+    return p;
+}
+
+function withSnippet(type, parent, id, attrs) {
+    const p = createPanel(type, parent, id, attrs);
+    p.BLoadLayoutSnippet = name => {
+        p.snippet = name;
+        if (name !== 'SettingsRow') return false;
+        p.AddClass('SettingsRow');
+        new Panel(p, '', 'Panel', 'HR1px');
+        new Panel(p, '', 'Panel', 'SettingsRowBackground', 'Shadow');
+        new Panel(p, '', 'Panel', 'SettingsRowBackground');
+        new Panel(p, 'NewSettingIndicator', 'Panel', 'SettingsRowIndicator');
+        new Panel(p, 'SettingsRowContent');
+        createPanel('CitadelButton', p, '', { class: 'XSmall Fill ResetButton SettingsRowResetButton' });
+        return true;
+    };
+    return p;
+}
+
+function mountToggle(g) {
+    g.$.CreatePanel = withSnippet;
+    const { column } = cameraPopup(g.hud);
+    g.advance(500);
+    return column.FindChildTraverse('AutoSpectateFriendsToggle');
+}
+
+function checkSwitch(toggle, enabled) {
+    assert.equal(toggle.BHasClass('ToggleOn'), enabled);
+    assert.equal(toggle.BHasClass('ToggleOff'), !enabled);
+    assert.equal(toggle.BHasClass('NotDefaultValue'), !enabled);
+    assert.equal(toggle.FindChild('label').text, 'Auto Spectate');
+}
+
+test('Game > Camera Settings uses one native row and switch without inline styling or a game convar', () => {
+    for (const factory of [withSnippet, createPanel]) {
+        const g = match(['A']);
+        g.hud.classes.add('connectedToHideout');
+        const dashboard = cameraPopup(new Panel(g.root, 'Dashboard'));
+        const { popup, column, fov } = cameraPopup(g.hud);
+        popup.classes.add('Hidden');
+        g.$.CreatePanel = factory;
+        g.advance();
+        assert.equal(column.children.length, 1);
+        popup.classes.delete('Hidden');
+        g.advance(9000);
+        assert.equal(dashboard.column.children.length, 1);
+        assert.equal(column.children.length, 2);
+        assert.equal(column.children[0].FindChildTraverse('CameraFOV'), fov);
+        const row = column.children[1];
+        if (factory === withSnippet) assert.equal(row.snippet, 'SettingsRow');
+        assert.ok(row.visible && row.BHasClass('SettingsRow') && row.BHasClass('SettingsRowToggle'));
+        assert.deepEqual(row.children.map(p => p.id || [...p.classes].join(' ')), [
+            'HR1px', 'SettingsRowBackground Shadow', 'SettingsRowBackground',
+            'NewSettingIndicator', 'SettingsRowContent', 'XSmall Fill ResetButton SettingsRowResetButton'
+        ]);
+        const toggle = row.FindChild('SettingsRowContent').FindChild('AutoSpectateFriendsToggle');
+        assert.equal(toggle.paneltype, 'CitadelSettingsToggle');
+        assert.equal(toggle.attrs.convar, undefined);
+        assert.equal(toggle.style, undefined);
+        checkSwitch(toggle, true);
+        toggle.onactivate();
+        assert.ok(row.BHasClass('SettingsRowModified'));
+        checkSwitch(toggle, false);
+        popup.classes.add('Hidden');
+        toggle.onactivate();
+        g.hud.classes.delete('connectedToHideout');
+        g.die();
+        g.respawn();
+        g.die();
+        assert.deepEqual(g.activations, []);
+        g.respawn();
+        popup.classes.delete('Hidden');
+        g.advance();
+        checkSwitch(toggle, false);
+        row.children[5].onactivate();
+        checkSwitch(toggle, true);
+        assert.ok(!row.BHasClass('SettingsRowModified'));
+        g.die();
+        assert.deepEqual(g.commands, [2]);
+    }
+});
+
+test('Off cancels a delayed entry, an unconfirmed retry and a follow after target death', () => {
+    for (const phase of ['entry', 'retry', 'follow']) {
+        const g = match(['A', 'InParty'], ['B']);
+        const button = mountToggle(g);
+        g.confirm = phase !== 'retry';
+        if (phase === 'entry') {
+            g.cards[0].classes.add('Dead');
+            g.advance(3200);
+        } else g.die();
+        const before = phase === 'entry' ? [] : [2];
+        assert.deepEqual(g.commands, before);
+        button.onactivate();
+        g.hud.classes.add('spec_mode');
+        if (phase === 'follow') g.cards[1].classes.add('Dead');
+        g.advance(5000);
+        assert.deepEqual(g.commands, before, phase);
+        if (phase === 'retry') assert.ok(g.messages.some(m => m.includes('Feedback click=1 end=stopped')));
+    }
+});
+
+test('Off suppresses both the self request on a full wipe and the first living return', () => {
+    const g = wipedTeam();
+    mountToggle(g).onactivate();
+    g.watch(g.row[4]);
+    g.die();
+    g.row[3].classes.delete('Dead');
+    g.advance(3000);
+    assert.deepEqual(g.activations, []);
+});
+
+test('turning back on during a death or roster gap respects manual control through respawn', () => {
+    for (const gap of [false, true]) {
+        const g = match(['A', 'InParty'], ['B']);
+        const button = mountToggle(g);
+        button.onactivate();
+        g.die();
+        g.watch(g.cards[2]);
+        if (gap) g.cards[0].classes.delete('LocalPlayer');
+        button.onactivate();
+        g.cards[0].classes.add('LocalPlayer');
+        g.reload();
+        g.advance(3000);
+        assert.deepEqual(g.activations, []);
+        assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
+        g.respawn();
+        g.die();
+        assert.deepEqual(g.commands, [2]);
+    }
+});
+
+test('the original lane pair and party history remain available after Off', () => {
+    const g = rankedPartyMatch();
+    const button = mountToggle(g);
+    button.onactivate();
+    g.row[1].classes.delete('InParty');
+    const [third, partner] = [g.row[3], g.row[6]];
+    [third.actualxoffset, partner.actualxoffset] = [partner.actualxoffset, third.actualxoffset];
+    g.advance(5000);
+    button.onactivate();
+    g.die();
+    assert.deepEqual(g.commands, [3]); // Original partner moved to slot 3.
+    g.respawn();
+    g.clock.text = '10:01';
+    g.die();
+    assert.deepEqual(g.commands, [3, 1]); // Remembered party outranks the leader.
+});
+
+test('detached menus, replaced labels and retired scripts cannot change the current setting', () => {
+    const g = match(['A']);
+    const old = mountToggle(g);
+    old.onactivate();
+    g.hud.children = g.hud.children.filter(p => p.id !== 'PopupManager');
+    old.onactivate();
+    const button = mountToggle(g);
+    checkSwitch(button, false);
+    const retired = button.onactivate;
+    g.reload();
+    g.advance();
+    retired();
+    assert.equal(button.parent.children.length, 1);
+    checkSwitch(button, false);
+    const stale = button.onactivate;
+    button.children = button.children.filter(p => p.id !== 'label');
+    new Panel(button, 'label', 'Label', 'SettingLabel');
+    g.advance();
+    stale();
+    checkSwitch(button, false);
+    g.die();
+    assert.deepEqual(g.activations, []);
+    g.respawn();
+    button.onactivate();
+    checkSwitch(button, true);
+    g.die();
+    assert.deepEqual(g.commands, [2]);
+});
+
+test('an unavailable native switch leaves no active partial row and retries without disrupting the HUD', () => {
+    const g = match(['A']);
+    const { column } = cameraPopup(g.hud);
+    g.$.CreatePanel = (type, ...args) => {
+        if (type === 'CitadelSettingsToggle') throw new Error('private detail');
+        return withSnippet(type, ...args);
+    };
+    g.die();
+    const row = column.FindChild('AutoSpectateFriendsRow');
+    assert.equal(row.visible, false);
+    assert.deepEqual(g.commands, [2]);
+    assert.equal(g.messages.filter(m => m.includes('Could not attach')).length, 1);
+    assert.ok(!g.messages.some(m => m.includes('private detail')));
+    g.$.CreatePanel = withSnippet;
+    g.advance();
+    assert.equal(column.children.length, 2);
+    assert.equal(row.visible, true);
+    const toggle = row.FindChildTraverse('AutoSpectateFriendsToggle');
+    toggle.onactivate();
+    checkSwitch(toggle, false);
+});
+
+test('optional local storage remembers only the toggle across new HUD roots', () => {
+    const data = new Map();
+    const store = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
+    const first = matchWithStorage(store, ['A']);
+    mountToggle(first).onactivate();
+    assert.deepEqual([...data], [['auto_spectate_friends.enabled', 'off']]);
+    const second = matchWithStorage(store, ['B']);
+    second.die();
+    assert.deepEqual(second.activations, []);
+    const button = mountToggle(second);
+    checkSwitch(button, false);
+    button.onactivate();
+    assert.deepEqual([...data], [['auto_spectate_friends.enabled', 'on']]);
+    const third = matchWithStorage(store, ['C']);
+    third.die();
+    assert.deepEqual(third.commands, [2]);
+});
+
+test('missing, incomplete, invalid or throwing storage cannot veto the HUD choice', () => {
+    function fail() { throw new Error('private detail'); }
+    for (const store of [undefined, { getItem: () => 'off' }, { getItem: fail, setItem: fail },
+        { getItem: () => 'unknown', setItem: fail }]) {
+        const g = matchWithStorage(store, ['A']);
+        const button = mountToggle(g);
+        checkSwitch(button, true);
+        button.onactivate();
+        g.reload();
+        g.advance();
+        checkSwitch(button, false);
+        g.die();
+        assert.deepEqual(g.activations, []);
+        assert.ok(!g.messages.some(m => m.includes('private detail')));
+    }
+});
+
+test('only one visible popup owns the switch and native refresh cannot lose the reset action', () => {
+    const g = match(['A']);
+    g.$.CreatePanel = withSnippet;
+    const first = cameraPopup(g.hud);
+    const second = cameraPopup(g.hud);
+    g.advance();
+    assert.equal(first.column.children.length, 1);
+    assert.equal(second.column.children.length, 1);
+    first.popup.classes.add('Hidden');
+    g.advance();
+    assert.equal(first.column.children.length, 1);
+    const row = second.column.FindChild('AutoSpectateFriendsRow');
+    const toggle = row.FindChildTraverse('AutoSpectateFriendsToggle');
+    toggle.onactivate();
+    row.classes.delete('SettingsRowModified');
+    toggle.classes.delete('NotDefaultValue');
+    g.advance();
+    assert.ok(row.BHasClass('SettingsRowModified'));
+    checkSwitch(toggle, false);
+    second.popup.visible = false;
+    row.children[5].onactivate();
+    g.die();
+    assert.deepEqual(g.commands, []);
+});
+
+test('fallback resumes an interrupted native row without duplicating controls or dividers', () => {
+    for (const failAt of [3, 7]) {
+        const g = match(['A']);
+        const { column } = cameraPopup(g.hud);
+        let count = 0;
+        g.$.CreatePanel = (...args) => {
+            if (++count === failAt) throw new Error('temporary');
+            return createPanel(...args);
+        };
+        g.advance(1500);
+        const row = column.FindChild('AutoSpectateFriendsRow');
+        assert.equal(column.children.length, 2);
+        assert.equal(row.children.length, 6);
+        assert.equal(row.FindChildrenWithClassTraverse('HR1px').length, 1);
+        assert.equal(row.FindChildrenWithClassTraverse('SettingsRowResetButton').length, 1);
+        checkSwitch(row.FindChildTraverse('AutoSpectateFriendsToggle'), true);
     }
 });

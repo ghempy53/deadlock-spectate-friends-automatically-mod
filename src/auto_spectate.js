@@ -9,7 +9,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const version = 'v20';
+    const version = 'v21';
     const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
@@ -22,7 +22,13 @@
     const followIntervalMs = 150;
     const noLanes = [...streetBrawl, 'gPVE', 'connectedToHeroTesting',
         'connectedToTutorial', 'GameStatePreGameWait'];
-    const instance = {};
+    // Reuse only the preference and respawn guard on a same-root script reload.
+    // An old polling loop or button must never own the new camera session.
+    const preferenceKey = 'auto_spectate_friends.enabled';
+    const instance = {
+        enabled: initialPreference(root.__autoSpectate),
+        waitForLife: !!(root.__autoSpectate && root.__autoSpectate.waitForLife)
+    };
     root.__autoSpectate = instance;
     let bar = null;
     let lane = null;
@@ -54,6 +60,149 @@
     function status(message, prefix = '') {
         if (message !== lastStatus) log(prefix + message);
         lastStatus = message;
+    }
+
+    function preferenceStore() {
+        const store = $.persistentStorage;
+        return store && typeof store.getItem === 'function' && typeof store.setItem === 'function' ? store : null;
+    }
+
+    function initialPreference(previous) {
+        if (previous && typeof previous.enabled === 'boolean') return previous.enabled;
+        // Some clients expose no persistent storage to Panorama. Never depend
+        // on it for a working toggle, or borrow another setting's convar.
+        try {
+            const store = preferenceStore();
+            if (store) return store.getItem(preferenceKey) !== 'off';
+        } catch (_) { /* Keep the established default on a fresh HUD. */ }
+        return true;
+    }
+
+    function localAlive() {
+        try {
+            if (!bar || currentBar() !== bar) return false;
+            const { local } = readTeam();
+            return local && !dead(local) && !local.BHasClass('Disconnected');
+        } catch (_) { return false; }
+    }
+
+    function setEnabled(enabled) {
+        instance.enabled = enabled;
+        // Enabling while dead must not take a manual camera away. If the
+        // roster is rebuilding, wait for positive evidence of life first.
+        instance.waitForLife = enabled && !localAlive();
+        if (session) finishFeedback('stopped');
+        session = null;
+        earlyLogs = null;
+        status(enabled ? 'Auto Spectate on. Starts next death.' : 'Auto Spectate off.');
+        try {
+            const store = preferenceStore();
+            if (store) store.setItem(preferenceKey, enabled ? 'on' : 'off');
+        } catch (_) { /* The HUD still owns the current choice. */ }
+    }
+
+    // Find the rendered Game > Camera Settings column. Only the live HUD
+    // popup owns this preference. A dashboard or an import preview cannot.
+    function cameraColumn() {
+        const hud = root.FindChild('Hud');
+        const manager = hud && hud.FindChild('PopupManager');
+        if (!manager || !manager.IsValid()) return null;
+        const live = manager.FindChildrenWithClassTraverse('SettingsPopupVisible')
+            .filter(p => p.IsValid() && p.visible !== false && !p.BHasClass('Hidden'));
+        if (live.length !== 1) return null;
+        const body = live[0].FindChildTraverse('SettingsBody');
+        if (!body || !body.IsValid()) return null;
+        let row = body.FindChildTraverse('CameraFOV');
+        while (row && row !== body && !row.BHasClass('SettingsRow')) row = row.GetParent();
+        return row && row !== body ? row.GetParent() : null;
+    }
+
+    const rowId = 'AutoSpectateFriendsRow';
+    const toggleId = 'AutoSpectateFriendsToggle';
+    let bound = null;
+    let menuWarning = false;
+    let nextMenuCheck = 0;
+
+    function loadRow(row) {
+        // Use the popup's own divider, paper, hover state, padding and reset.
+        if (!row.Children().length && typeof row.BLoadLayoutSnippet === 'function') {
+            try { row.BLoadLayoutSnippet('SettingsRow'); }
+            catch (_) { /* Some contexts only expose the HUD's snippets. */ }
+        }
+        const content = row.FindChildTraverse('SettingsRowContent');
+        if (content) return content;
+        // Mirror the stock snippet if it isn't available across layout scopes.
+        // Keep every measurement, font and color in the game's stylesheet.
+        row.AddClass('SettingsRow');
+        const layers = ['HR1px', 'SettingsRowBackground Shadow', 'SettingsRowBackground', 'SettingsRowIndicator'];
+        // Resume from a partial build without duplicating the divider or paper.
+        for (let i = row.Children().length; i < layers.length; i++) {
+            $.CreatePanel('Panel', row, i === 3 ? 'NewSettingIndicator' : '', { class: layers[i] });
+        }
+        return $.CreatePanel('Panel', row, 'SettingsRowContent');
+    }
+
+    function displaySetting(row, toggle) {
+        // A native refresh can reset the handle and reset button independently.
+        function set(panel, name, value) {
+            if (panel.BHasClass(name) !== value) panel.SetHasClass(name, value);
+        }
+        set(toggle, 'ToggleOn', instance.enabled);
+        set(toggle, 'ToggleOff', !instance.enabled);
+        set(toggle, 'NotDefaultValue', !instance.enabled);
+        set(row, 'SettingsRowModified', !instance.enabled);
+    }
+
+    function syncMenu() {
+        // Run after the camera decision, at most once per idle interval.
+        if (pollStartedAt < nextMenuCheck) return;
+        nextMenuCheck = pollStartedAt + 300;
+        try {
+            const column = cameraColumn();
+            if (!column) return;
+            const holder = column.FindChild(rowId) || $.CreatePanel('Panel', column, rowId);
+            let content = holder.FindChildTraverse('SettingsRowContent');
+            if (!content) {
+                holder.visible = false;
+                content = loadRow(holder);
+            }
+            const row = content.GetParent();
+            const reset = childWithClass(row, 'SettingsRowResetButton') || $.CreatePanel('CitadelButton', row, '', {
+                class: 'XSmall Fill ResetButton SettingsRowResetButton',
+                imagesrc: 's2r://panorama/images/icons/reset.vsvg'
+            });
+            const toggle = content.FindChild(toggleId) || $.CreatePanel('CitadelSettingsToggle', content, toggleId, {
+                text: 'Auto Spectate', defaultvalue: instance.enabled ? 'true' : 'false'
+            });
+            const label = toggle.FindChild('label');
+            if (bound && bound.column === column && bound.toggle === toggle &&
+                bound.label === label && bound.reset === reset) return displaySetting(row, toggle);
+            bound = null;
+            holder.visible = false;
+            if (!reset || !label || !toggle.FindChild('button')) return;
+            row.AddClass('SettingsRowToggle');
+            label.text = 'Auto Spectate';
+            const binding = { column, toggle, label, reset };
+            function change(enabled) {
+                try {
+                    if (!active() || bound !== binding || cameraColumn() !== column ||
+                        column.FindChild(rowId) !== holder || holder.FindChildTraverse('SettingsRowContent') !== content ||
+                        content.FindChild(toggleId) !== toggle || toggle.FindChild('label') !== label ||
+                        childWithClass(row, 'SettingsRowResetButton') !== reset) return;
+                    if (enabled !== instance.enabled) setEnabled(enabled);
+                    displaySetting(row, toggle);
+                } catch (_) { /* Ignore a popup being torn down. */ }
+            }
+            toggle.SetPanelEvent('onactivate', () => change(!instance.enabled));
+            reset.SetPanelEvent('onactivate', () => change(true));
+            displaySetting(row, toggle);
+            holder.visible = true;
+            bound = binding;
+        } catch (error) {
+            // Retry a half-built menu without flooding F7 or stopping the HUD.
+            if (!menuWarning) log('Could not attach ' + failure('Auto Spectate toggle', error) + '. Retrying.');
+            menuWarning = true;
+        }
     }
 
     // Several independent mode checks walk the same HUD. Share its
@@ -705,6 +854,7 @@
         const state = describeCamera(signals);
         const button = local.FindChild('SpectatePlayerButtonPanel');
         if (blockedBy(button) || button.GetParent() !== local || !wiped(cards, local)) return;
+        if (!instance.enabled || !session) return;
         session.selfRequested = true;
         wipe.sentAt = Date.now();
         session.clicks++;
@@ -993,7 +1143,7 @@
         traceCamera(cards, living, view, now, 'before', 'ready');
         // A death or local respawn can land while the HUD lays out the button.
         if (!local.BHasClass('Dead') || button.GetParent() !== request.target ||
-            !livingAlly(request.target)) return;
+            !livingAlly(request.target) || !instance.enabled || !session) return;
         request.attempts++;
         request.clicked = true;
         request.teamSize = cards.length;
@@ -1158,10 +1308,13 @@
                     '. Camera changes ' + session.changes + '.');
             }
             session = null;
-            status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
-        } else {
+            if (instance.waitForLife && !dead(local)) instance.waitForLife = false;
+            if (instance.enabled) status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
+        } else if (instance.enabled && !instance.waitForLife) {
             update(cards, local, partner, elapsed);
         }
+        if (!instance.enabled) status('Auto Spectate off.');
+        // Maintain lane and party history at idle cadence even while off.
         observeMarkers(cards, local);
     }
 
@@ -1235,6 +1388,7 @@
             session.trace.sampled = true;
             scheduleSamples(session.trace.tail);
         }
+        syncMenu();
     }
 
     $.Schedule(0, tick);
