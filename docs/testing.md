@@ -17,9 +17,9 @@ Filter F7 for `[Auto Spectate]`. The script prints its version at startup, on en
 
 The current package has no test panel. If the version is missing, check the installed hash and competing base HUD files above.
 
-## Escape menu setting
+## Camera setting
 
-On v21, press **Esc** during a match. Click **Auto Spectate · On** beside Quick Mute. Close and reopen the menu. The same button should read **Auto Spectate · Off**. Stop if the button is missing, clipped, duplicated or unresponsive.
+In a v21 match, open **Esc → Settings → Game → Camera Settings**. Compare **Auto Spectate** with the neighboring switches, including the label, spacing and hover background. Turn it off, then close and reopen Settings. Stop if the row is missing, duplicated, misaligned or fails to stay off.
 
 While off, Deadlock can still move the camera. The mod should send no new portrait activations. An earlier click can still finish. Turning it back on while dead leaves that death under manual control. The next death after respawn uses normal selection.
 

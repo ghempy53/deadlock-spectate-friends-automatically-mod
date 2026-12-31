@@ -101,55 +101,103 @@
         } catch (_) { /* The HUD still owns the current choice. */ }
     }
 
-    // Scope the control to this HUD's Escape menu. The dashboard has its
-    // own settings and mute buttons with the same IDs.
-    function settingsRow() {
-        let owner = root;
-        for (const id of ['Hud', 'EscapeMenu', 'LeftStripe', 'Menu', 'SubOptions']) {
-            owner = owner.FindChild(id);
-            if (!owner || !owner.IsValid()) return null;
-        }
-        const row = childWithClass(owner, 'SettingsRow');
-        return row && row.FindChild('settings') ? row : null;
+    // Find the rendered Game > Camera Settings column. Only the live HUD
+    // popup owns this preference. A dashboard or an import preview cannot.
+    function cameraColumn() {
+        const hud = root.FindChild('Hud');
+        const manager = hud && hud.FindChild('PopupManager');
+        if (!manager || !manager.IsValid()) return null;
+        const live = manager.FindChildrenWithClassTraverse('SettingsPopupVisible')
+            .filter(p => p.IsValid() && p.visible !== false && !p.BHasClass('Hidden'));
+        if (live.length !== 1) return null;
+        const body = live[0].FindChildTraverse('SettingsBody');
+        if (!body || !body.IsValid()) return null;
+        let row = body.FindChildTraverse('CameraFOV');
+        while (row && row !== body && !row.BHasClass('SettingsRow')) row = row.GetParent();
+        return row && row !== body ? row.GetParent() : null;
     }
 
+    const rowId = 'AutoSpectateFriendsRow';
     const toggleId = 'AutoSpectateFriendsToggle';
-    const labelId = 'AutoSpectateFriendsLabel';
-    const caption = enabled => enabled ? 'Auto Spectate · On' : 'Auto Spectate · Off';
-    let boundLabel = null;
+    let bound = null;
     let menuWarning = false;
     let nextMenuCheck = 0;
+
+    function loadRow(row) {
+        // Use the popup's own divider, paper, hover state, padding and reset.
+        if (!row.Children().length && typeof row.BLoadLayoutSnippet === 'function') {
+            try { row.BLoadLayoutSnippet('SettingsRow'); }
+            catch (_) { /* Some contexts only expose the HUD's snippets. */ }
+        }
+        const content = row.FindChildTraverse('SettingsRowContent');
+        if (content) return content;
+        // Mirror the stock snippet if it isn't available across layout scopes.
+        // Keep every measurement, font and color in the game's stylesheet.
+        row.AddClass('SettingsRow');
+        const layers = ['HR1px', 'SettingsRowBackground Shadow', 'SettingsRowBackground', 'SettingsRowIndicator'];
+        // Resume from a partial build without duplicating the divider or paper.
+        for (let i = row.Children().length; i < layers.length; i++) {
+            $.CreatePanel('Panel', row, i === 3 ? 'NewSettingIndicator' : '', { class: layers[i] });
+        }
+        return $.CreatePanel('Panel', row, 'SettingsRowContent');
+    }
+
+    function displaySetting(row, toggle) {
+        // A native refresh can reset the handle and reset button independently.
+        function set(panel, name, value) {
+            if (panel.BHasClass(name) !== value) panel.SetHasClass(name, value);
+        }
+        set(toggle, 'ToggleOn', instance.enabled);
+        set(toggle, 'ToggleOff', !instance.enabled);
+        set(toggle, 'NotDefaultValue', !instance.enabled);
+        set(row, 'SettingsRowModified', !instance.enabled);
+    }
+
     function syncMenu() {
         // Run after the camera decision, at most once per idle interval.
         if (pollStartedAt < nextMenuCheck) return;
         nextMenuCheck = pollStartedAt + 300;
         try {
-            const row = settingsRow();
-            if (!row) return;
-            const button = row.FindChild(toggleId) || $.CreatePanel('Button', row, toggleId);
-            const existing = button.FindChild(labelId);
-            if (existing && existing === boundLabel && existing.IsValid() && button.IsValid()) return;
-            boundLabel = null;
-            button.visible = false;
-            button.AddClass('nav_menu_item');
-            button.AddClass('minor');
-            button.style.marginLeft = '24px';
-            const label = existing || $.CreatePanel('Label', button, labelId);
-            label.AddClass('menuButtonLabel');
-            label.hittest = false;
-            label.text = caption(instance.enabled);
-            button.SetPanelEvent('onactivate', () => {
-                try {
-                    if (!active() || boundLabel !== label || !label.IsValid() || !button.IsValid() ||
-                        settingsRow() !== row ||
-                        row.FindChild(toggleId) !== button || button.FindChild(labelId) !== label) return;
-                    const enabled = !instance.enabled;
-                    label.text = caption(enabled);
-                    setEnabled(enabled);
-                } catch (_) { /* A detached menu has no authority over the HUD. */ }
+            const column = cameraColumn();
+            if (!column) return;
+            const holder = column.FindChild(rowId) || $.CreatePanel('Panel', column, rowId);
+            let content = holder.FindChildTraverse('SettingsRowContent');
+            if (!content) {
+                holder.visible = false;
+                content = loadRow(holder);
+            }
+            const row = content.GetParent();
+            const reset = childWithClass(row, 'SettingsRowResetButton') || $.CreatePanel('CitadelButton', row, '', {
+                class: 'XSmall Fill ResetButton SettingsRowResetButton',
+                imagesrc: 's2r://panorama/images/icons/reset.vsvg'
             });
-            button.visible = true;
-            boundLabel = label;
+            const toggle = content.FindChild(toggleId) || $.CreatePanel('CitadelSettingsToggle', content, toggleId, {
+                text: 'Auto Spectate', defaultvalue: instance.enabled ? 'true' : 'false'
+            });
+            const label = toggle.FindChild('label');
+            if (bound && bound.column === column && bound.toggle === toggle &&
+                bound.label === label && bound.reset === reset) return displaySetting(row, toggle);
+            bound = null;
+            holder.visible = false;
+            if (!reset || !label || !toggle.FindChild('button')) return;
+            row.AddClass('SettingsRowToggle');
+            label.text = 'Auto Spectate';
+            const binding = { column, toggle, label, reset };
+            function change(enabled) {
+                try {
+                    if (!active() || bound !== binding || cameraColumn() !== column ||
+                        column.FindChild(rowId) !== holder || holder.FindChildTraverse('SettingsRowContent') !== content ||
+                        content.FindChild(toggleId) !== toggle || toggle.FindChild('label') !== label ||
+                        childWithClass(row, 'SettingsRowResetButton') !== reset) return;
+                    if (enabled !== instance.enabled) setEnabled(enabled);
+                    displaySetting(row, toggle);
+                } catch (_) { /* Ignore a popup being torn down. */ }
+            }
+            toggle.SetPanelEvent('onactivate', () => change(!instance.enabled));
+            reset.SetPanelEvent('onactivate', () => change(true));
+            displaySetting(row, toggle);
+            holder.visible = true;
+            bound = binding;
         } catch (error) {
             // Retry a half-built menu without flooding F7 or stopping the HUD.
             if (!menuWarning) log('Could not attach ' + failure('Auto Spectate toggle', error) + '. Retrying.');

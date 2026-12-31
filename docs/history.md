@@ -2,11 +2,11 @@
 
 ## Current checkpoint
 
-### v21 Escape menu toggle · 30 December 2026
+### v21 Camera Settings switch · 30 December 2026
 
-Auto Spectate starts on by default. Off cancels pending selections, retries and wipe requests. Turning it back on while dead waits for the next death. The setting survives menu rebuilds and script reloads on the same HUD. Persistence across a new HUD depends on optional local storage.
+Game → Camera Settings now includes a native Auto Spectate switch. It starts on. Off cancels pending selections, retries and wipe requests. Turning it back on while dead waits for the next death. The setting survives menu rebuilds and script reloads on the same HUD. Persistence across a new HUD depends on optional local storage.
 
-Standard v21 is 70,476 bytes, SHA-256 `d06106e8681218420fdeb03bf4fb30c2d0d9ab51726b23bf67568af7c1c907fe`. The rebuild matched byte for byte. Only the script changed in the archive versus `bc0f219`. All 217 HUD tests passed on both source and decompiled script. All ten install checks passed. A separate simulation using the pinned Escape menu XML placed one button after Quick Mute and preserved manual control until the next death. Windows appearance, input and storage remain unverified.
+Standard v21 is 73,309 bytes, SHA-256 `2e0d254b6dd596260a6b4240552caf38db1190198160b3408907eee5b43692ff`. Only the script changed inside the archive versus `bc0f219`. The rebuild matched byte for byte. All 219 HUD tests passed on both source and decompiled script, plus ten install checks. In a separate simulation, both the native snippet and fallback matched the pinned Settings row and switch panel types, order and classes. Windows appearance, input and storage remain unverified.
 
 ### v20 on main · 29 December 2026
 

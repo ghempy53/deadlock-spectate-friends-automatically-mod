@@ -6,9 +6,9 @@ When you die, Auto Spectate uses Deadlock’s own spectator controls to follow a
 
 ## Turn Auto Spectate on or off
 
-Press **Esc** in a match and click **Auto Spectate · On** beside Quick Mute on the Settings row. The label shows the current setting. Auto Spectate starts **On** by default.
+During a match, open **Esc → Settings → Game → Camera Settings**. Use the **Auto Spectate** switch at the end of the camera options. It starts **On** by default.
 
-**Off** stops new camera requests and retries immediately. You keep control of the current view. Click again to turn it back on. If you’re already dead, automatic selection resumes on your next death.
+**Off** stops new camera requests and retries immediately. Turning it back on while dead leaves the current view alone until your next death. The row’s reset button restores **On**.
 
 The setting survives closing and reopening the menu. A new HUD or game restart may reset it to **On** if Deadlock doesn’t provide local storage.
 
