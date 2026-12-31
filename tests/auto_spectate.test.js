@@ -44,6 +44,10 @@ class Panel {
 }
 
 function match(...allies) {
+    return matchWithStorage(undefined, ...allies);
+}
+
+function matchWithStorage(persistentStorage, ...allies) {
     const root = new Panel(null, '', 'Panel', 'WindowRoot');
     const hud = new Panel(root, 'Hud', 'CitadelHud', 'WindowRoot');
     const core = new Panel(hud, '', 'Panel', 'HudCore');
@@ -85,6 +89,7 @@ function match(...allies) {
         now = stop;
     }
     const $ = {
+        persistentStorage,
         GetContextPanel: () => root,
         Msg(message) { messages.push(message); },
         Schedule(seconds, callback) {
@@ -3694,5 +3699,210 @@ test('optional HUD flags cannot suppress or trigger a wipe request', () => {
             assert.deepEqual(g.commands, away ? [5, 3] : [3]);
             assert.doesNotMatch(g.messages.join('\n'), /private detail|HUD read failed/);
         }
+    }
+});
+
+// Mirror the in-match Escape menu, including the separate Dashboard lookalike.
+function menuRow(owner) {
+    const stripe = new Panel(owner, 'LeftStripe');
+    const options = new Panel(new Panel(stripe, 'Menu'), 'SubOptions');
+    const row = new Panel(options, '', 'Panel', 'SettingsRow');
+    new Panel(row, 'settings', 'Button');
+    new Panel(row, 'QuickMute', 'Button');
+    return row;
+}
+
+function createPanel(type, parent, id) {
+    const p = new Panel(parent, id, type);
+    p.style = {};
+    p.AddClass = name => p.classes.add(name);
+    p.SetPanelEvent = (event, handler) => { p[event] = handler; };
+    return p;
+}
+
+function mountToggle(g) {
+    g.$.CreatePanel = createPanel;
+    const row = menuRow(new Panel(g.hud, 'EscapeMenu'));
+    g.advance(500);
+    return row.FindChild('AutoSpectateFriendsToggle');
+}
+
+test('Escape menu adds one native button beside Settings and Quick Mute, even in the Hideout', () => {
+    const g = match(['A']);
+    g.hud.classes.add('connectedToHideout');
+    const dashboard = menuRow(new Panel(g.root, 'Dashboard'));
+    const button = mountToggle(g);
+    const label = button.FindChild('AutoSpectateFriendsLabel');
+    g.advance(9000);
+    assert.deepEqual(dashboard.children.map(p => p.id), ['settings', 'QuickMute']);
+    assert.deepEqual(button.parent.children.map(p => p.id), ['settings', 'QuickMute', button.id]);
+    assert.equal(button.paneltype, 'Button');
+    assert.ok(button.visible && button.BHasClass('nav_menu_item') && button.BHasClass('minor'));
+    assert.ok(label.BHasClass('menuButtonLabel') && !label.hittest);
+    assert.equal(label.text, 'Auto Spectate · On');
+    button.onactivate();
+    assert.equal(label.text, 'Auto Spectate · Off');
+    g.hud.classes.delete('connectedToHideout');
+    g.die();
+    g.respawn();
+    g.die();
+    assert.deepEqual(g.activations, []);
+    g.respawn();
+    button.onactivate();
+    assert.equal(label.text, 'Auto Spectate · On');
+    g.die();
+    assert.deepEqual(g.commands, [2]);
+});
+
+test('Off cancels a delayed entry, an unconfirmed retry and a follow after target death', () => {
+    for (const phase of ['entry', 'retry', 'follow']) {
+        const g = match(['A', 'InParty'], ['B']);
+        const button = mountToggle(g);
+        g.confirm = phase !== 'retry';
+        if (phase === 'entry') {
+            g.cards[0].classes.add('Dead');
+            g.advance(3200);
+        } else g.die();
+        const before = phase === 'entry' ? [] : [2];
+        assert.deepEqual(g.commands, before);
+        button.onactivate();
+        g.hud.classes.add('spec_mode');
+        if (phase === 'follow') g.cards[1].classes.add('Dead');
+        g.advance(5000);
+        assert.deepEqual(g.commands, before, phase);
+        if (phase === 'retry') assert.ok(g.messages.some(m => m.includes('Feedback click=1 end=stopped')));
+    }
+});
+
+test('Off suppresses both the self request on a full wipe and the first living return', () => {
+    const g = wipedTeam();
+    mountToggle(g).onactivate();
+    g.watch(g.row[4]);
+    g.die();
+    g.row[3].classes.delete('Dead');
+    g.advance(3000);
+    assert.deepEqual(g.activations, []);
+});
+
+test('turning back on during a death or roster gap respects manual control through respawn', () => {
+    for (const gap of [false, true]) {
+        const g = match(['A', 'InParty'], ['B']);
+        const button = mountToggle(g);
+        button.onactivate();
+        g.die();
+        g.watch(g.cards[2]);
+        if (gap) g.cards[0].classes.delete('LocalPlayer');
+        button.onactivate();
+        g.cards[0].classes.add('LocalPlayer');
+        g.reload();
+        g.advance(3000);
+        assert.deepEqual(g.activations, []);
+        assert.ok(g.cards[2].BHasClass('SpectatorTarget'));
+        g.respawn();
+        g.die();
+        assert.deepEqual(g.commands, [2]);
+    }
+});
+
+test('the original lane pair and party history remain available after Off', () => {
+    const g = rankedPartyMatch();
+    const button = mountToggle(g);
+    button.onactivate();
+    g.row[1].classes.delete('InParty');
+    const [third, partner] = [g.row[3], g.row[6]];
+    [third.actualxoffset, partner.actualxoffset] = [partner.actualxoffset, third.actualxoffset];
+    g.advance(5000);
+    button.onactivate();
+    g.die();
+    assert.deepEqual(g.commands, [3]); // Original partner moved to slot 3.
+    g.respawn();
+    g.clock.text = '10:01';
+    g.die();
+    assert.deepEqual(g.commands, [3, 1]); // Remembered party outranks the leader.
+});
+
+test('detached menus, replaced labels and retired scripts cannot change the current setting', () => {
+    const g = match(['A']);
+    const old = mountToggle(g);
+    old.onactivate();
+    g.hud.children = g.hud.children.filter(p => p.id !== 'EscapeMenu');
+    old.onactivate();
+    const button = mountToggle(g);
+    assert.equal(button.children[0].text, 'Auto Spectate · Off');
+    const retired = button.onactivate;
+    g.reload();
+    g.advance();
+    retired();
+    assert.equal(button.parent.children.length, 3);
+    assert.equal(button.children[0].text, 'Auto Spectate · Off');
+    const stale = button.onactivate;
+    button.children = [];
+    const label = createPanel('Label', button, 'AutoSpectateFriendsLabel');
+    g.advance();
+    stale();
+    assert.equal(label.text, 'Auto Spectate · Off');
+    g.die();
+    assert.deepEqual(g.activations, []);
+    g.respawn();
+    button.onactivate();
+    assert.equal(label.text, 'Auto Spectate · On');
+    g.die();
+    assert.deepEqual(g.commands, [2]);
+});
+
+test('failed label creation leaves no live partial button and retries without disrupting the HUD', () => {
+    const g = match(['A']);
+    const row = menuRow(new Panel(g.hud, 'EscapeMenu'));
+    g.$.CreatePanel = (type, parent, id) => {
+        if (type === 'Label') throw new Error('private detail');
+        return createPanel(type, parent, id);
+    };
+    g.die();
+    const button = row.FindChild('AutoSpectateFriendsToggle');
+    assert.equal(button.visible, false);
+    assert.equal(button.onactivate, undefined);
+    assert.deepEqual(g.commands, [2]);
+    assert.equal(g.messages.filter(m => m.includes('Could not attach')).length, 1);
+    assert.ok(!g.messages.some(m => m.includes('private detail')));
+    g.$.CreatePanel = createPanel;
+    g.advance();
+    assert.equal(row.children.length, 3);
+    assert.equal(button.visible, true);
+    button.onactivate();
+    assert.equal(button.children[0].text, 'Auto Spectate · Off');
+});
+
+test('optional local storage remembers only the toggle across new HUD roots', () => {
+    const data = new Map();
+    const store = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
+    const first = matchWithStorage(store, ['A']);
+    mountToggle(first).onactivate();
+    assert.deepEqual([...data], [['auto_spectate_friends.enabled', 'off']]);
+    const second = matchWithStorage(store, ['B']);
+    second.die();
+    assert.deepEqual(second.activations, []);
+    const button = mountToggle(second);
+    assert.equal(button.children[0].text, 'Auto Spectate · Off');
+    button.onactivate();
+    assert.deepEqual([...data], [['auto_spectate_friends.enabled', 'on']]);
+    const third = matchWithStorage(store, ['C']);
+    third.die();
+    assert.deepEqual(third.commands, [2]);
+});
+
+test('missing, incomplete, invalid or throwing storage cannot veto the HUD choice', () => {
+    function fail() { throw new Error('private detail'); }
+    for (const store of [undefined, { getItem: () => 'off' }, { getItem: fail, setItem: fail },
+        { getItem: () => 'unknown', setItem: fail }]) {
+        const g = matchWithStorage(store, ['A']);
+        const button = mountToggle(g);
+        assert.equal(button.children[0].text, 'Auto Spectate · On');
+        button.onactivate();
+        g.reload();
+        g.advance();
+        assert.equal(button.children[0].text, 'Auto Spectate · Off');
+        g.die();
+        assert.deepEqual(g.activations, []);
+        assert.ok(!g.messages.some(m => m.includes('private detail')));
     }
 });

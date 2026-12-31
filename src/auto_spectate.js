@@ -9,7 +9,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const version = 'v20';
+    const version = 'v21';
     const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
@@ -22,7 +22,13 @@
     const followIntervalMs = 150;
     const noLanes = [...streetBrawl, 'gPVE', 'connectedToHeroTesting',
         'connectedToTutorial', 'GameStatePreGameWait'];
-    const instance = {};
+    // Reuse only the preference and respawn guard on a same-root script reload.
+    // An old polling loop or button must never own the new camera session.
+    const preferenceKey = 'auto_spectate_friends.enabled';
+    const instance = {
+        enabled: initialPreference(root.__autoSpectate),
+        waitForLife: !!(root.__autoSpectate && root.__autoSpectate.waitForLife)
+    };
     root.__autoSpectate = instance;
     let bar = null;
     let lane = null;
@@ -54,6 +60,101 @@
     function status(message, prefix = '') {
         if (message !== lastStatus) log(prefix + message);
         lastStatus = message;
+    }
+
+    function preferenceStore() {
+        const store = $.persistentStorage;
+        return store && typeof store.getItem === 'function' && typeof store.setItem === 'function' ? store : null;
+    }
+
+    function initialPreference(previous) {
+        if (previous && typeof previous.enabled === 'boolean') return previous.enabled;
+        // Some clients expose no persistent storage to Panorama. Never depend
+        // on it for a working toggle, or borrow another setting's convar.
+        try {
+            const store = preferenceStore();
+            if (store) return store.getItem(preferenceKey) !== 'off';
+        } catch (_) { /* Keep the established default on a fresh HUD. */ }
+        return true;
+    }
+
+    function localAlive() {
+        try {
+            if (!bar || currentBar() !== bar) return false;
+            const { local } = readTeam();
+            return local && !dead(local) && !local.BHasClass('Disconnected');
+        } catch (_) { return false; }
+    }
+
+    function setEnabled(enabled) {
+        instance.enabled = enabled;
+        // Enabling while dead must not take a manual camera away. If the
+        // roster is rebuilding, wait for positive evidence of life first.
+        instance.waitForLife = enabled && !localAlive();
+        if (session) finishFeedback('stopped');
+        session = null;
+        earlyLogs = null;
+        status(enabled ? 'Auto Spectate on. Starts next death.' : 'Auto Spectate off.');
+        try {
+            const store = preferenceStore();
+            if (store) store.setItem(preferenceKey, enabled ? 'on' : 'off');
+        } catch (_) { /* The HUD still owns the current choice. */ }
+    }
+
+    // Scope the control to this HUD's Escape menu. The dashboard has its
+    // own settings and mute buttons with the same IDs.
+    function settingsRow() {
+        let owner = root;
+        for (const id of ['Hud', 'EscapeMenu', 'LeftStripe', 'Menu', 'SubOptions']) {
+            owner = owner.FindChild(id);
+            if (!owner || !owner.IsValid()) return null;
+        }
+        const row = childWithClass(owner, 'SettingsRow');
+        return row && row.FindChild('settings') ? row : null;
+    }
+
+    const toggleId = 'AutoSpectateFriendsToggle';
+    const labelId = 'AutoSpectateFriendsLabel';
+    const caption = enabled => enabled ? 'Auto Spectate · On' : 'Auto Spectate · Off';
+    let boundLabel = null;
+    let menuWarning = false;
+    let nextMenuCheck = 0;
+    function syncMenu() {
+        // Run after the camera decision, at most once per idle interval.
+        if (pollStartedAt < nextMenuCheck) return;
+        nextMenuCheck = pollStartedAt + 300;
+        try {
+            const row = settingsRow();
+            if (!row) return;
+            const button = row.FindChild(toggleId) || $.CreatePanel('Button', row, toggleId);
+            const existing = button.FindChild(labelId);
+            if (existing && existing === boundLabel && existing.IsValid() && button.IsValid()) return;
+            boundLabel = null;
+            button.visible = false;
+            button.AddClass('nav_menu_item');
+            button.AddClass('minor');
+            button.style.marginLeft = '24px';
+            const label = existing || $.CreatePanel('Label', button, labelId);
+            label.AddClass('menuButtonLabel');
+            label.hittest = false;
+            label.text = caption(instance.enabled);
+            button.SetPanelEvent('onactivate', () => {
+                try {
+                    if (!active() || boundLabel !== label || !label.IsValid() || !button.IsValid() ||
+                        settingsRow() !== row ||
+                        row.FindChild(toggleId) !== button || button.FindChild(labelId) !== label) return;
+                    const enabled = !instance.enabled;
+                    label.text = caption(enabled);
+                    setEnabled(enabled);
+                } catch (_) { /* A detached menu has no authority over the HUD. */ }
+            });
+            button.visible = true;
+            boundLabel = label;
+        } catch (error) {
+            // Retry a half-built menu without flooding F7 or stopping the HUD.
+            if (!menuWarning) log('Could not attach ' + failure('Auto Spectate toggle', error) + '. Retrying.');
+            menuWarning = true;
+        }
     }
 
     // Several independent mode checks walk the same HUD. Share its
@@ -705,6 +806,7 @@
         const state = describeCamera(signals);
         const button = local.FindChild('SpectatePlayerButtonPanel');
         if (blockedBy(button) || button.GetParent() !== local || !wiped(cards, local)) return;
+        if (!instance.enabled || !session) return;
         session.selfRequested = true;
         wipe.sentAt = Date.now();
         session.clicks++;
@@ -993,7 +1095,7 @@
         traceCamera(cards, living, view, now, 'before', 'ready');
         // A death or local respawn can land while the HUD lays out the button.
         if (!local.BHasClass('Dead') || button.GetParent() !== request.target ||
-            !livingAlly(request.target)) return;
+            !livingAlly(request.target) || !instance.enabled || !session) return;
         request.attempts++;
         request.clicked = true;
         request.teamSize = cards.length;
@@ -1158,10 +1260,13 @@
                     '. Camera changes ' + session.changes + '.');
             }
             session = null;
-            status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
-        } else {
+            if (instance.waitForLife && !dead(local)) instance.waitForLife = false;
+            if (instance.enabled) status('HUD ready. Local player alive. Team portraits ' + cards.length + '.');
+        } else if (instance.enabled && !instance.waitForLife) {
             update(cards, local, partner, elapsed);
         }
+        if (!instance.enabled) status('Auto Spectate off.');
+        // Maintain lane and party history at idle cadence even while off.
         observeMarkers(cards, local);
     }
 
@@ -1235,6 +1340,7 @@
             session.trace.sampled = true;
             scheduleSamples(session.trace.tail);
         }
+        syncMenu();
     }
 
     $.Schedule(0, tick);

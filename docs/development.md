@@ -2,7 +2,11 @@
 
 ## Resume here
 
-**v20** separates the camera signals used during a wipe from optional F7 flags. Only the simulation has reproduced the failure. Selection priorities, entry timing and the native button remain unchanged. See the [local results](history.md).
+**v21** adds an [Escape menu toggle](../README.md#turn-auto-spectate-on-or-off) on the Settings row. It starts on and pauses automatic selection immediately when turned off. See the [package checkpoint](history.md) for local evidence. Windows menu layout, input and persistence across restarts are unverified.
+
+**v20** merged in PR #24 at `bc0f219`. The root main download matched the tested build. The player reports Windows installation. Runtime confirmation is pending.
+
+v20 separates the camera signals used during a wipe from optional F7 flags. Only the simulation has reproduced the failure. Selection priorities, entry timing and the native button remain unchanged. See the [verification results](history.md).
 
 **Windows baseline** — PR #23 merged at `815fa13`. The main download matched the tested v19 package. F7 confirmed v19 loading and pausing in the Hideout at startup and after eight seconds. The installed hash is unknown. The [solo v19 Street Brawl and ranked match](history.md) are complete. Ranked confirmed lane priority through 9:03 and kill ranking at 10:00. All eight requests confirmed on the first attempt, including a switch after target death. Only the first two ranked entries have visual reports, both clean. In Street Brawl, one of four entries flickered from Lash to Infernus with one request and no sampled switch back. The mod made zero requests during extensive manual switching on a tied lead.
 
@@ -10,13 +14,13 @@
 
 Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the root VPK to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next Windows check** — Both v19 solo tests are complete. After verifying the merged v20 download against the tested package, use one normal entry through respawn to check selection and manual control. If a full wipe occurs naturally, note the visible hero and first return. Compare any self request with wipe feedback in the [F7 timeline](testing.md#camera-behavior). No forced wipe is needed.
+**Next Windows check** — After verifying the merged v21 download, check that the [Escape menu toggle](testing.md#escape-menu-setting) changes to Off and stays Off when the menu reopens. Stop at the first unexpected result.
 
 **Recovery limits** — Reuse the existing 500 ms roster grace when Hud, HudCore or TopBar disappears during a death. Require the same valid bar and local player. A hidden or temporarily omitted target of an outstanding click can retain its request for one normal 150 ms follow interval on the same row. Check the existing retry deadline and living camera before any further action. Never activate a hidden, omitted, dead or disconnected ally. Actual owner replacement still ends the session.
 
 ## Steps to v1.0
 
-1. **Verify the diagnostic package.** Compare the main download with the tested v20 hash before installation. Keep v19 outside the game folders for rollback.
+1. **Verify the diagnostic package.** Compare the merged v21 download with the tested hash. Keep v20 outside the game folders for rollback.
 2. **Review the Windows evidence.** The v18 ranked match, both v16 Street Brawls and both solo v19 matches are complete. Use the [camera check](testing.md#camera-behavior) only for a new uncertainty. Leave wipes, reconnects and replays to normal play.
 3. **Decide from the evidence.** Compare the observed transition with the actual decision, first usable button, activation count and feedback. Reproduce a wrong or unnecessary switch before changing the code. If only a brief initial view remains and an earlier safe switch cannot be demonstrated, document that limitation.
 4. **Prepare the public build.** Once evidence collection is finished, reduce development logging, review tracked files and player instructions, and keep the public v1.0.0 label distinct from the internal diagnostic number. Preserve old hashes in the checker.
@@ -27,14 +31,19 @@ Before editing, check `git rev-parse --show-toplevel`, `git status --short --bra
 
 The [builder](../tools/build.py) pins [client 6913, source revision 11337474](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/steam.inf). This identifies the build inputs. It cannot establish which client a player has.
 
-The Standard VPK contains only `panorama/layout/base_hud.vxml_c` and `panorama/scripts/auto_spectate_root.vjs_c`. Its [script](../src/auto_spectate.js) needs no extra panels. Trace these controls in the pinned resources before changing behavior.
+The Standard VPK contains only `panorama/layout/base_hud.vxml_c` and `panorama/scripts/auto_spectate_root.vjs_c`. Its [script](../src/auto_spectate.js) adds a button and label at runtime without replacing the Escape menu or Settings layout. Trace these controls in the pinned resources before changing behavior.
 
 | Surface | What to follow |
 | --- | --- |
 | [Base HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/base_hud.xml#L7) and [game HUD](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud.xml#L244) | `pollHud()` resolves `Hud → .HudCore → TopBar` each time. A replaced bar invalidates old requests even if its panels still report valid. A reload retires the prior loop. |
+| [Escape menu](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/hud_escape_menu.xml#L103-L151) | Follow `Hud → EscapeMenu → LeftStripe → Menu → SubOptions → .SettingsRow`. Append one `nav_menu_item minor` button beside Quick Mute. Recheck ownership on activation because the dashboard repeats the Settings ID. |
 | [Clock and teams](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar.xml#L10-L49) and [row order](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L368-L386) | Find the row containing `LocalPlayer`. Pair **all six** cards by horizontal position, including dead ones. `lanePartner()` uses current positions before 1:00, then locks the first clear pairing until 10:00. A missing clock delays selection one poll before using a saved partner or scores. |
 | [Player portrait](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_hud_top_bar_player.xml#L29-L122) and [party marker](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L1734-L1737) | `choose()` distinguishes allied side from `InParty`. Read `.KDAStats .kills` and `SoulsValue`. Either `Dead` or `PermaDeath` excludes a teammate regardless of countdown. Kill streak and hero level are separate labels. [Street Brawl hides souls](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L2253-L2256). |
 | [Spectate button](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css#L461-L471) and [spectate bar visibility](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/styles/hud.css#L2264-L2274) | `update()` resolves `SpectatePlayerButtonPanel` **under the chosen portrait** for each attempt. It sends `$.DispatchEvent('Activated', button, 'mouse')`. Confirm via `SpectatorTarget` or one unique name on a visible, expanded spectate bar. Never cycle targets, move the cursor or use a console command. |
+
+`syncMenu()` checks the row after camera work at most once per 300 ms. A replaced menu or label gets a fresh handler. The HUD root retains the preference on a same-root reload. When available, `$.persistentStorage` stores only `on` or `off` under `auto_spectate_friends.enabled`. A fresh HUD defaults to on without a saved choice.
+
+Turning off clears the current session. Idle observation keeps lane and party history available. Turning on during a death or an unreadable roster waits for a living local portrait before starting another selection.
 
 One session tracks a death. Death replay suspends it. A missing row or local marker on the same bar gets a 500 ms grace period. A new local player, a new bar, an excluded mode or respawn ends the selection. Preserve manual choices, elapsed time and attempts through temporary gaps. Limit retries to one after a second per selection. Losing a target can start a new selection.
 

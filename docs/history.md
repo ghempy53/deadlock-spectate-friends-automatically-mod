@@ -2,11 +2,19 @@
 
 ## Current checkpoint
 
-### v20 local camera diagnostics · 29 December 2026
+### v21 Escape menu toggle · 30 December 2026
+
+Auto Spectate starts on by default. Off cancels pending selections, retries and wipe requests. Turning it back on while dead waits for the next death. The setting survives menu rebuilds and script reloads on the same HUD. Persistence across a new HUD depends on optional local storage.
+
+Standard v21 is 70,476 bytes, SHA-256 `d06106e8681218420fdeb03bf4fb30c2d0d9ab51726b23bf67568af7c1c907fe`. The rebuild matched byte for byte. Only the script changed in the archive versus `bc0f219`. All 217 HUD tests passed on both source and decompiled script. All ten install checks passed. A separate simulation using the pinned Escape menu XML placed one button after Quick Mute and preserved manual control until the next death. Windows appearance, input and storage remain unverified.
+
+### v20 on main · 29 December 2026
+
+PR #24 merged at `bc0f219` with the same tree as the tested commit `bf2bbd6`. The root download from main matched both Git blobs and the tested package byte for byte. The downloaded script decompiled to the exact v20 source and passed all 208 HUD tests. The player reports installation on Windows. The installed hash, loaded version and gameplay remain unverified.
 
 In a simulated full wipe, an exception reading either `player_selected` or `wants_scoreboard` could erase a valid observation of another dead hero on v19. The local request was skipped. v20 separates the camera signals from the optional flags and skips formatting while waiting for wipe feedback. Tests cover both failures with a marker, a bar, conflicting evidence on self and an unknown camera, followed by the first living return. No Windows occurrence is established. This does not explain the ranked entry flashes.
 
-Local Standard v20 is 65,431 bytes, SHA-256 `dd48a8a7fb1c239e76db2aed42a5a11bab74e83bc8cb2b0ca89b504aaae4630b`. The rebuild matched byte for byte. Only the script changed inside the archive versus `815fa13`. All 208 tests passed on source and again on the decompiled script, plus ten installation checks. Windows gameplay remains untested on v20.
+Standard v20 is 65,431 bytes, SHA-256 `dd48a8a7fb1c239e76db2aed42a5a11bab74e83bc8cb2b0ca89b504aaae4630b`. The rebuild matched byte for byte. Only the script changed inside the archive versus `815fa13`. All 208 tests passed on source and again on the decompiled script, plus ten installation checks.
 
 ### Solo ranked · v19 · 28 December 2026 (local)
 
