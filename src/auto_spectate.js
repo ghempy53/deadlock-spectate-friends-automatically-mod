@@ -9,7 +9,7 @@
         catch (_) { /* A missing console must not disable the HUD. */ }
     }
 
-    const version = 'v21';
+    const version = 'v22';
     const loaded = 'Loaded. Diagnostics ' + version + '.';
     log(loaded);
     const root = $.GetContextPanel();
@@ -87,6 +87,7 @@
     }
 
     function setEnabled(enabled) {
+        clearTrials('setting');
         instance.enabled = enabled;
         // Enabling while dead must not take a manual camera away. If the
         // roster is rebuilding, wait for positive evidence of life first.
@@ -117,9 +118,13 @@
         return row && row !== body ? row.GetParent() : null;
     }
 
-    const rowId = 'AutoSpectateFriendsRow';
-    const toggleId = 'AutoSpectateFriendsToggle';
-    let bound = null;
+    const master = { rowId: 'AutoSpectateFriendsRow', toggleId: 'AutoSpectateFriendsToggle' };
+    const experiments = [
+        { key: 'top', label: 'top bar', event: 'CitadelSwitchSpectatorCameraToTopBarIndex',
+            rowId: 'AutoSpectateTopBarRow', toggleId: 'AutoSpectateTopBarTest' },
+        { key: 'slot', label: 'player slot', event: 'CitadelSwitchSpectatorCameraToSlot',
+            rowId: 'AutoSpectateSlotRow', toggleId: 'AutoSpectateSlotTest' }
+    ];
     let menuWarning = false;
     let nextMenuCheck = 0;
 
@@ -142,15 +147,64 @@
         return $.CreatePanel('Panel', row, 'SettingsRowContent');
     }
 
-    function displaySetting(row, toggle) {
+    function displaySetting(row, toggle, option) {
         // A native refresh can reset the handle and reset button independently.
         function set(panel, name, value) {
             if (panel.BHasClass(name) !== value) panel.SetHasClass(name, value);
         }
-        set(toggle, 'ToggleOn', instance.enabled);
-        set(toggle, 'ToggleOff', !instance.enabled);
-        set(toggle, 'NotDefaultValue', !instance.enabled);
-        set(row, 'SettingsRowModified', !instance.enabled);
+        const enabled = option === master ? instance.enabled : !!trial && trial.option === option;
+        const changed = enabled !== (option === master);
+        set(toggle, 'ToggleOn', enabled);
+        set(toggle, 'ToggleOff', !enabled);
+        set(toggle, 'NotDefaultValue', changed);
+        set(row, 'SettingsRowModified', changed);
+    }
+
+    function syncSwitch(column, option, text) {
+        const { rowId, toggleId } = option;
+        const holder = column.FindChild(rowId) || $.CreatePanel('Panel', column, rowId);
+        let content = holder.FindChildTraverse('SettingsRowContent');
+        if (!content) {
+            holder.visible = false;
+            content = loadRow(holder);
+        }
+        const row = content.GetParent();
+        const reset = childWithClass(row, 'SettingsRowResetButton') || $.CreatePanel('CitadelButton', row, '', {
+            class: 'XSmall Fill ResetButton SettingsRowResetButton',
+            imagesrc: 's2r://panorama/images/icons/reset.vsvg'
+        });
+        const toggle = content.FindChild(toggleId) || $.CreatePanel('CitadelSettingsToggle', content, toggleId, {
+            text, defaultvalue: option === master && instance.enabled ? 'true' : 'false'
+        });
+        const label = toggle.FindChild('label');
+        const bound = option.binding;
+        if (label && label.text !== text) label.text = text;
+        if (bound && bound.column === column && bound.toggle === toggle &&
+            bound.label === label && bound.reset === reset) return displaySetting(row, toggle, option);
+        option.binding = null;
+        holder.visible = false;
+        if (!reset || !label || !toggle.FindChild('button')) return;
+        row.AddClass('SettingsRowToggle');
+        const binding = { column, toggle, label, reset };
+        function change(enabled) {
+            try {
+                if (!active() || option.binding !== binding || !holder.visible || cameraColumn() !== column ||
+                    column.FindChild(rowId) !== holder || holder.FindChildTraverse('SettingsRowContent') !== content ||
+                    content.FindChild(toggleId) !== toggle || toggle.FindChild('label') !== label ||
+                    childWithClass(row, 'SettingsRowResetButton') !== reset) return;
+                if (option === master) {
+                    if (enabled !== instance.enabled) setEnabled(enabled);
+                } else {
+                    armTrial(option, enabled);
+                }
+                displaySetting(row, toggle, option);
+            } catch (_) { /* Ignore a popup being torn down. */ }
+        }
+        toggle.SetPanelEvent('onactivate', () => change(option === master ? !instance.enabled : !trial));
+        reset.SetPanelEvent('onactivate', () => change(option === master));
+        displaySetting(row, toggle, option);
+        holder.visible = true;
+        option.binding = binding;
     }
 
     function syncMenu() {
@@ -160,44 +214,17 @@
         try {
             const column = cameraColumn();
             if (!column) return;
-            const holder = column.FindChild(rowId) || $.CreatePanel('Panel', column, rowId);
-            let content = holder.FindChildTraverse('SettingsRowContent');
-            if (!content) {
-                holder.visible = false;
-                content = loadRow(holder);
+            syncSwitch(column, master, 'Auto Spectate');
+            for (const option of experiments) {
+                if (!offerTrial(option)) {
+                    option.binding = null;
+                    const old = column.FindChild(option.rowId);
+                    if (old) old.visible = false;
+                    continue;
+                }
+                const early = trial ? trial.early : probe.proof && probe.proof.option === option;
+                syncSwitch(column, option, 'Test ' + option.label + (early ? ' before entry' : ' after entry'));
             }
-            const row = content.GetParent();
-            const reset = childWithClass(row, 'SettingsRowResetButton') || $.CreatePanel('CitadelButton', row, '', {
-                class: 'XSmall Fill ResetButton SettingsRowResetButton',
-                imagesrc: 's2r://panorama/images/icons/reset.vsvg'
-            });
-            const toggle = content.FindChild(toggleId) || $.CreatePanel('CitadelSettingsToggle', content, toggleId, {
-                text: 'Auto Spectate', defaultvalue: instance.enabled ? 'true' : 'false'
-            });
-            const label = toggle.FindChild('label');
-            if (bound && bound.column === column && bound.toggle === toggle &&
-                bound.label === label && bound.reset === reset) return displaySetting(row, toggle);
-            bound = null;
-            holder.visible = false;
-            if (!reset || !label || !toggle.FindChild('button')) return;
-            row.AddClass('SettingsRowToggle');
-            label.text = 'Auto Spectate';
-            const binding = { column, toggle, label, reset };
-            function change(enabled) {
-                try {
-                    if (!active() || bound !== binding || cameraColumn() !== column ||
-                        column.FindChild(rowId) !== holder || holder.FindChildTraverse('SettingsRowContent') !== content ||
-                        content.FindChild(toggleId) !== toggle || toggle.FindChild('label') !== label ||
-                        childWithClass(row, 'SettingsRowResetButton') !== reset) return;
-                    if (enabled !== instance.enabled) setEnabled(enabled);
-                    displaySetting(row, toggle);
-                } catch (_) { /* Ignore a popup being torn down. */ }
-            }
-            toggle.SetPanelEvent('onactivate', () => change(!instance.enabled));
-            reset.SetPanelEvent('onactivate', () => change(true));
-            displaySetting(row, toggle);
-            holder.visible = true;
-            bound = binding;
         } catch (error) {
             // Retry a half-built menu without flooding F7 or stopping the HUD.
             if (!menuWarning) log('Could not attach ' + failure('Auto Spectate toggle', error) + '. Retrying.');
@@ -263,6 +290,12 @@
         return hero && hero !== '{s:hero_name}' ? hero : '';
     }
 
+    function playerTag(name) {
+        let tag = 2166136261;
+        for (let i = 0; i < name.length; i++) tag = Math.imul(tag ^ name.charCodeAt(i), 16777619);
+        return tag;
+    }
+
     // A reconnect can clear InParty for the rest of the match. Only a positive
     // allied marker can add a member. Never infer membership from a slot,
     // display name, current camera or the team's "friend" class.
@@ -274,8 +307,7 @@
 
         // A short-lived comparison value guards against reuse of a card.
         // Keep player text out of both the match record and diagnostics.
-        let tag = 2166136261;
-        for (let i = 0; i < name.length; i++) tag = Math.imul(tag ^ name.charCodeAt(i), 16777619);
+        const tag = playerTag(name);
         const knownHero = heroOf(label);
         if (member && (member.tag !== tag || (member.hero && knownHero && member.hero !== knownHero))) {
             // Reconnecting panels can briefly show placeholders. Don't use
@@ -625,6 +657,243 @@
             ' scoreboard=' + diagnosticFlag('wants_scoreboard');
     }
 
+    // A handle only tests name recognition. The callback never consumes an
+    // event or dispatches a camera request, even if cleanup fails.
+    let probe = null;
+    let trial = null;
+    let probeVisited = false;
+
+    function recognize(name) {
+        let handle;
+        try {
+            handle = $.RegisterForUnhandledEvent(name, () => false);
+        } catch (_) { return 'rejected'; }
+        if (handle === false || handle == null) return 'unknown';
+        try {
+            if ($.UnregisterForUnhandledEvent(name, handle) === false) return 'cleanup';
+        } catch (_) { return 'cleanup'; }
+        return (Number.isInteger(handle) && handle >= 0) || typeof handle === 'object' ? 'ok' : 'unknown';
+    }
+
+    function checkEvents() {
+        const result = {};
+        if (typeof $.RegisterForUnhandledEvent !== 'function' ||
+            typeof $.UnregisterForUnhandledEvent !== 'function') return { controls: 'unavailable' };
+        const known = recognize('CitadelCopySelectedBuildContentsToClipboard');
+        const bogus = known === 'ok' ? recognize('AutoSpectateUnknownV22') : 'skipped';
+        result.controls = known + '/' + bogus;
+        if (known === 'ok' && bogus === 'rejected') {
+            for (const option of experiments) {
+                result[option.key] = recognize(option.event);
+                if (result[option.key] === 'cleanup') {
+                    result.controls = 'cleanup';
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+
+    function clearTrials(reason) {
+        if (trial) log('Camera test ' + trial.option.key + ' stopped=' + reason + '.');
+        trial = null;
+        if (probe) {
+            probe.solo = false;
+            probe.proof = null;
+        }
+    }
+
+    // Only the solo flag can unlock a trial. A general bot match may be co-op.
+    // Neither flag is required to run the normal portrait policy.
+    function checkCamera(local) {
+        probeVisited = true;
+        if (!instance.enabled) return;
+        if (!probe || probe.bar !== bar || probe.local !== local) {
+            clearTrials('owner');
+            probe = { bar, local, controls: 'unavailable' };
+            try { Object.assign(probe, checkEvents()); }
+            catch (_) { /* Optional API access may throw. */ }
+            log('Camera probe ' + (local ? 'match' : 'hideout') + ' controls=' + probe.controls +
+                ' top=' + (probe.top || 'skipped') + ' slot=' + (probe.slot || 'skipped') +
+                ' solo=' + diagnosticFlag('soloBotMatch') + ' bots=' + diagnosticFlag('connectedToBotMatch'));
+        }
+        const solo = !!local && diagnosticFlag('soloBotMatch') === 1 &&
+            !hudClass(['connectedToTutorial', 'connectedToHeroTesting', 'gPVE']);
+        if (probe.solo && !solo) clearTrials('mode');
+        probe.solo = solo;
+    }
+
+    function offerTrial(option) {
+        return instance.enabled && !instance.waitForLife && !session && probe && probe.solo &&
+            probe.controls === 'ok/rejected' && probe[option.key] === 'ok' &&
+            (!trial || trial.option === option);
+    }
+
+    function trialPoll(cards, local, alive) {
+        if (alive && trial && trial.start !== undefined) clearTrials('respawn');
+        if (!alive && !trial && !(instance.waitForLife && probe && probe.proof)) return;
+        if (trial && !alive && trial.start === undefined) {
+            // Keep normal clicks out of the entire sample, including errors,
+            // replays and reloads. Only the next living poll clears this guard.
+            instance.waitForLife = true;
+            trial.start = pollStartedAt;
+            trial.mapping = trial.early;
+        }
+        try {
+            checkCamera(local);
+            if (!trial) return;
+            if (!probe.solo || pollStartedAt - trial.armedAt > 180000) return clearTrials('expired');
+            if (!alive) runTrial(cards, local);
+        } catch (_) { clearTrials('unreadable'); }
+    }
+
+    function armTrial(option, enabled) {
+        if (!enabled) {
+            if (trial && trial.option === option) clearTrials('cancelled');
+            return;
+        }
+        if (trial || !offerTrial(option) || currentBar() !== probe.bar ||
+            readTeam().local !== probe.local || !localAlive()) return;
+        const early = probe.proof && probe.proof.option === option ? probe.proof : null;
+        trial = { option, early, armedAt: Date.now() };
+        probe.proof = null;
+        log('Camera test ' + option.key + ' armed=' + (early ? 'early' : 'late') + ' for one death.');
+    }
+
+    function testArgument(option, row, target) {
+        // These are hypotheses for one opt-in switch. Never send the F7
+        // portrait number as a player slot. Require unique, bounded card IDs.
+        if (option.key === 'top') return row.indexOf(target) + 1;
+        const ids = [];
+        for (const card of row) {
+            const match = /^TopBarPlayer([0-9]|1[01])$/.exec(card.id);
+            if (!match || ids.includes(match[1])) return null;
+            ids.push(match[1]);
+        }
+        return Number(ids[row.indexOf(target)]);
+    }
+
+    function sameTrialTarget(test, row) {
+        return test.row.length === row.length && test.row.every((card, i) => card === row[i]) && livingAlly(test.target) &&
+            test.tag === playerTag(nameOf(nameLabel(test.target))) &&
+            test.arg === testArgument(test.option, row, test.target);
+    }
+
+    // The first trial observes native entry, then requests a DIFFERENT ally.
+    // A second opt-in may reuse only an independently confirmed mapping.
+    function runTrial(cards, local) {
+        const t = trial;
+        const now = pollStartedAt;
+        const elapsed = now - t.start;
+        const row = cards.slice().sort((a, b) => a.actualxoffset - b.actualxoffset);
+        if (row.length !== (hudClass(streetBrawl) ? 4 : 6) || !visibleRoster(row, local) ||
+            row.some((p, i) =>
+                !Number.isFinite(p.actualxoffset) || (i && p.actualxoffset === row[i - 1].actualxoffset) ||
+                !nameOf(nameLabel(p)))) return clearTrials('roster');
+        if (t.mapping && !sameTrialTarget(t.mapping, row)) return clearTrials('target');
+        const signals = cameraSignals(row, row.filter(livingAlly));
+        const { marks, label, mode } = signals;
+        if (!signals.row || marks.length > 1 || (label !== '-' && !Number.isInteger(label))) {
+            return clearTrials('ambiguous');
+        }
+        const mark = marks[0];
+        const view = mark && mark === label && livingAlly(row[mark - 1]) ? row[mark - 1] : null;
+        if (elapsed > 8000 || (t.last !== undefined && now - t.last > 300)) return clearTrials('timeout');
+        t.last = now;
+        if (mode && !t.entry) {
+            t.entry = now;
+            log('Camera test ' + t.option.key + ' entry +' + elapsed + 'ms ' + describeCamera(signals));
+        }
+        if (t.entry && !mode) return clearTrials('left-mode');
+
+        if (t.sent === undefined) {
+            if (t.early) {
+                // Even a single existing signal could mean a manual choice.
+                if (mode || mark || label !== '-' || elapsed > 3200 || available(t.mapping.target, false)) {
+                    return clearTrials('already-entered');
+                }
+                if (elapsed < 2500) return;
+            } else {
+                // The bar and marker can update on different frames. Preserve
+                // even a one-sided choice before the two channels agree.
+                for (const signal of [mark, label]) {
+                    const card = row[signal - 1];
+                    if (!card || !livingAlly(card)) continue;
+                    if (t.initial && t.initial !== card) return clearTrials('baseline-changed');
+                    t.initial = card;
+                }
+                if (!mode) return;
+                if (!t.baseline) {
+                    if (!view) return;
+                    t.baseline = view;
+                    t.since = now;
+                    return;
+                }
+                if (view !== t.baseline) return clearTrials('baseline-changed');
+                if (now - t.since < 150) return;
+                const target = row.find(card => card !== view && livingAlly(card));
+                if (!target) return clearTrials('no-alternative');
+                const arg = testArgument(t.option, row, target);
+                if (arg === null) return clearTrials('unmapped');
+                t.mapping = { option: t.option, target, row, arg, tag: playerTag(nameOf(nameLabel(target))) };
+            }
+
+            const { target, arg } = t.mapping;
+            const current = readTeam();
+            if (current.local !== local || current.cards.length !== row.length ||
+                current.cards.some(card => !row.includes(card)) || !visibleRoster(row, local) ||
+                !sameTrialTarget(t.mapping, row) || !hudClass(['soloBotMatch']) || hudClass(excluded) ||
+                hudClass(['deathReplayActive']) || currentBar() !== bar || bar.__autoSpectate ||
+                !active() || trial !== t || !instance.enabled) return clearTrials('stale');
+            t.sent = now;
+            log('Camera test ' + t.option.key + ' request=' + (t.early ? 'early' : 'late') +
+                ' +' + elapsed + 'ms arg=' + arg + ' target=' + (row.indexOf(target) + 1) +
+                ' ' + describeCamera(signals));
+            try { $.DispatchEvent(t.option.event, arg); }
+            catch (_) { return clearTrials('dispatch-error'); }
+            return;
+        }
+
+        // Ignore the dispatch return value. Capture the first live signals
+        // separately, so a late switch cannot pass for a clean first view.
+        const target = t.mapping.target;
+        const index = row.indexOf(target) + 1;
+        if (!mode) {
+            if ((mark && mark !== index) || (label !== '-' && label !== index)) return clearTrials('other-view');
+            if (!t.preview && (mark || label !== '-')) {
+                t.preview = true;
+                log('Camera test ' + t.option.key + ' before entry +' + elapsed + 'ms ' + describeCamera(signals));
+            }
+            return;
+        }
+        if (mark && !t.firstMark) t.firstMark = mark;
+        if (label !== '-' && !t.firstBar) t.firstBar = label;
+        const different = [mark, label].filter(n => Number.isInteger(n) && n !== index);
+        if (different.length) t.otherSeen = true;
+        if (!t.early && (!livingAlly(t.baseline) || different.some(n => row[n - 1] !== t.baseline))) {
+            return clearTrials('view-changed');
+        }
+        if (t.match === undefined && now - (t.early ? t.entry : t.sent) >= 1000) {
+            log('Camera test ' + t.option.key + ' result=unconfirmed ' + describeCamera(signals));
+            return clearTrials('timeout');
+        }
+        if (view === target) {
+            if (t.match === undefined) {
+                t.match = now;
+                log('Camera test ' + t.option.key + ' match +' + elapsed + 'ms ' + describeCamera(signals));
+            }
+            if (now - t.match >= 400) {
+                const result = t.early ? (t.otherSeen ? 'late-match' : 'first-hud-match') : 'switch-confirmed';
+                log('Camera test ' + t.option.key + ' result=' + result + ' firstMark=' + t.firstMark +
+                    ' firstBar=' + t.firstBar + ' heldMs=' + (now - t.match));
+                if (!t.early) probe.proof = t.mapping;
+                trial = null;
+            }
+        } else if (t.match !== undefined) {
+            clearTrials('view-changed');
+        }
+    }
+
     function finishFeedback(outcome) {
         const trace = session.trace;
         const f = trace.feedback;
@@ -805,21 +1074,25 @@
             !card.BHasClass('Disconnected') && card.visible !== false;
     }
 
-    // An unavailable team is not proof of a wipe. Never promote a missing
-    // portrait, hidden row or disconnect to evidence of a death.
-    function wiped(cards, local) {
-        const brawl = hudClass(streetBrawl);
-        if ((!brawl && hudClass(noLanes)) || cards.length !== (brawl ? 4 : 6)) return false;
+    function visibleRoster(cards, local) {
         const row = local.GetParent();
         for (let panel = row; panel; panel = panel.GetParent()) {
             if (!panel.IsValid() || panel.visible === false) return false;
             if (panel === bar) {
                 return local.BHasClass('Dead') && cards.every(card => card.IsValid() &&
                     card.GetParent() === row && card.visible !== false && !card.BHasClass('Disconnected') &&
-                    dead(card) && card.BHasClass('LocalPlayer') === (card === local));
+                    card.BHasClass('LocalPlayer') === (card === local));
             }
         }
         return false;
+    }
+
+    // An unavailable team is not proof of a wipe. Never promote a missing
+    // portrait, hidden row or disconnect to evidence of a death.
+    function wiped(cards, local) {
+        const brawl = hudClass(streetBrawl);
+        if ((!brawl && hudClass(noLanes)) || cards.length !== (brawl ? 4 : 6)) return false;
+        return visibleRoster(cards, local) && cards.every(dead);
     }
 
     // The local portrait is a separate, one-shot request. Never add it to
@@ -1255,6 +1528,7 @@
             matchParty = null;
             lane = null;
             session = null;
+            if (hideout.includes(paused)) checkCamera(null);
             return status('Paused during ' + paused + '.', hideout.includes(paused) ? loaded + ' ' : '');
         }
         if (session && session.rosterDeadline && Date.now() >= session.rosterDeadline) {
@@ -1300,7 +1574,9 @@
         const elapsed = matchTime();
         const partner = lanePartner(cards, local, elapsed);
         observeParty(cards, local, elapsed);
-        if (!local.BHasClass('Dead')) {
+        const alive = !local.BHasClass('Dead');
+        trialPoll(cards, local, alive);
+        if (alive) {
             if (session) {
                 finishFeedback('respawn');
                 log('Last death / ' + sinceDeath(Date.now()) + ' / ' + (hudError || session.result || lastStatus));
@@ -1334,6 +1610,10 @@
     }
 
     function pollDelay() {
+        if (trial && trial.start !== undefined) {
+            const age = Date.now() - trial.start;
+            return age >= 3000 && age < 5500 ? 0 : 0.1;
+        }
         if (!session) return 0.3;
         const pending = session.request;
         if (session.resumeStatus || !pending || hudError) return followIntervalMs / 1000;
@@ -1362,6 +1642,7 @@
         pollGap = previous === undefined ? '-' : pollStartedAt - previous;
         pendingLogs = earlyLogs || [];
         earlyLogs = null;
+        probeVisited = false;
         try {
             pollHud();
             if (hudError) log('HUD polling recovered.');
@@ -1371,6 +1652,7 @@
             if (hudError !== message) log(message + ' Retrying.');
             hudError = message;
         } finally {
+            if (!probeVisited && (trial || (probe && probe.solo))) clearTrials('inactive');
             ancestry.length = 0;
             const messages = pendingLogs;
             pendingLogs = null;

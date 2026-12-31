@@ -2,7 +2,9 @@
 
 ## Resume here
 
-**v21** adds an [Auto Spectate switch](../README.md#turn-auto-spectate-on-or-off) under Game → Camera Settings. It defaults to on. See the [package checkpoint](history.md) for local evidence. Windows appearance, input and persistence across restarts remain unverified.
+**v22** investigates whether either of two camera events can influence Deadlock's first spectator view. Normal play keeps v21 selection, activation timing and manual control. Only a [separately armed solo bot test](testing.md#camera-priority-tests) may send an experimental event. Recognition, argument mapping, solo HUD detection, first view and Windows input remain unverified.
+
+**v21** merged in PR #25 at `ee68cb2`. Its [Auto Spectate switch](../README.md#turn-auto-spectate-on-or-off) defaults to on. The [solo Street Brawl](history.md) showed Dynamo on the HUD before both single requests to Lady Geist. Neither required a retry.
 
 **v20** merged in PR #24 at `bc0f219`. The root main download matched the tested build. The player reports Windows installation. Runtime confirmation is pending.
 
@@ -14,13 +16,13 @@ v20 separates the camera signals used during a wipe from optional F7 flags. Only
 
 Before editing, check `git rev-parse --show-toplevel`, `git status --short --branch`, `git worktree list` and `git log -1 --oneline`. Compare the root VPK to [the checker’s full hashes](../tools/Check-AutoSpectate.ps1) and the installed file when known. A local main, a feature branch and a renamed Windows download can be different versions. Verify GitHub main before a requested PR.
 
-**Next Windows check** — After verifying the merged v21 download, compare the [camera switch](testing.md#camera-setting) with its neighbors and confirm it stays off after reopening Settings. Stop at the first unexpected result.
+**Next Windows check** — After verifying the merged v22 download, capture just the [Hideout probe](testing.md#camera-priority-tests) with Auto Spectate on. Use its result to decide whether to proceed. No death required.
 
 **Recovery limits** — Reuse the existing 500 ms roster grace when Hud, HudCore or TopBar disappears during a death. Require the same valid bar and local player. A hidden or temporarily omitted target of an outstanding click can retain its request for one normal 150 ms follow interval on the same row. Check the existing retry deadline and living camera before any further action. Never activate a hidden, omitted, dead or disconnected ally. Actual owner replacement still ends the session.
 
 ## Steps to v1.0
 
-1. **Verify the diagnostic package.** Compare the merged v21 download with the tested hash. Keep v20 outside the game folders for rollback.
+1. **Verify the diagnostic package.** Compare the merged v22 download with the tested hash. Keep v21 outside the game folders for rollback.
 2. **Review the Windows evidence.** The v18 ranked match, both v16 Street Brawls and both solo v19 matches are complete. Use the [camera check](testing.md#camera-behavior) only for a new uncertainty. Leave wipes, reconnects and replays to normal play.
 3. **Decide from the evidence.** Compare the observed transition with the actual decision, first usable button, activation count and feedback. Reproduce a wrong or unnecessary switch before changing the code. If only a brief initial view remains and an earlier safe switch cannot be demonstrated, document that limitation.
 4. **Prepare the public build.** Once evidence collection is finished, reduce development logging, review tracked files and player instructions, and keep the public v1.0.0 label distinct from the internal diagnostic number. Preserve old hashes in the checker.
@@ -68,6 +70,19 @@ Use card identity with a temporary numeric comparison of the displayed name to g
 
 A death or teammate disconnect preserves the record. Party memory grants priority only while the member is alive. If the member dies before a return is confirmed, cancel that request and restore the previously confirmed living choice. A late dead marker or unique dead bar match permits one recovery for that dispatch. Keep the interrupted member’s attempt count and retry deadline while the fallback is active. A different living camera choice still wins. Losing the fallback starts a fresh selection. A new top bar, changed or disconnected local player, prolonged loss of the team row, match reset, excluded state or non-Standard mode clears it. A death replay suspends the roster grace period. From 10:00 an automatic selection outside the party may yield when a party member becomes available. Keep a confirmed living party member when scores change. A manual selection stays in control while the chosen ally remains available.
 
+### Optional camera tests in v22
+
+The two [client strings](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/bin/win64/client_strings.txt#L22764-L22765) have no verified signature. With the master switch on, `checkCamera()` tries listener registration and immediate cleanup in the Hideout and on the living match HUD. The [shipped build action](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/pak01_dir/panorama/layout/citadel_ui_build_details.xml#L66-L72) must register and a synthetic name must throw. Neither control is dispatched. A failed control, uncertain handle or failed cleanup prevents the affected test.
+
+Offer a recognized event only while alive with the [soloBotMatch flag](https://github.com/SteamTracking/GameTracking-Deadlock/blob/f01138fa6ce761352d3e3cc76661d6b9731602ad/game/citadel/bin/win64/client_strings.txt#L44835). Its presence on a live HUD is unknown. Each choice expires in 180 seconds and is never saved. A test death suppresses ordinary requests through respawn. Stop on ambiguous signals, stale ownership, lost eligibility, timeout or changed target. Never retry or correct a trial.
+
+| Candidate | Argument hypothesis |
+| --- | --- |
+| `CitadelSwitchSpectatorCameraToTopBarIndex` | One-based position in the allied row sorted by screen position. |
+| `CitadelSwitchSpectatorCameraToSlot` | Numeric suffix of `TopBarPlayerN`. All allied IDs must be distinct and between 0 and 11. |
+
+After at least 150 ms of stable native agreement on a living ally, request a different living ally once. Require both signals to match within one second and hold for 400 ms. Only then allow a new opt-in for the same argument and ally on the same row. Send once at 2500–3200 ms after detecting death if no camera signal, spectator mode or usable button has appeared. Sample for at most eight seconds, with frame checks from 3 to 5.5 seconds. Any different marker or bar during entry rules out `first-hud-match`. A match can coincide with the default, and HUD polls cannot establish the first rendered frame.
+
 ### Entry timing and diagnostics
 
 Plan while the death camera runs. Recheck eligibility and rank on the dispatch poll. Read each stat only for remaining contenders, with a separate occupancy check and the winning score for F7. Share the top bar's ancestry for one poll, discard it even on error and flush that poll's console output after selection. The pinned HUD and the community examples above establish no reliable earlier activation route.
@@ -95,6 +110,6 @@ python3 tools/build.py --check
 
 1. Change the version constant in the script, update tests and keep the README startup example current. Update changed rules here and observations in [history](history.md).
 2. Only for an intended package change, run `python3 tools/build.py`. This **replaces the root auto-spectate.vpk**. Add the printed hash to the checker while retaining all old entries. Repeat the checks above.
-3. Review the exact changes, including the layout, script and package hash. Keep the package free of development UI. Verify the Standard download after merge.
+3. Review the exact changes, including the layout, script and package hash. Keep test panels out of the layout. Remove the optional camera experiments before the public release. Verify the Standard download after merge.
 
 For a requested game update review, compare the pinned layouts, styles, IDs, timing and markers above. Resolve differences before changing the revision, layout hash or cache. A successful rebuild alone says nothing about live camera transitions.
